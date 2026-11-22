@@ -57,6 +57,9 @@ Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/repor
 - 2026-11-22: N = 131072 on our machine: naive asks for 64 GiB and stops cleanly ("out of memory"; overcommit mode 0 refuses an allocation larger than RAM + swap, so no OOM killer risk); flash runs in about 22 s using 134 MiB.
 - 2026-11-22: New main experiment `bench/run.py speedup` (fast build, all physical cores): correctness gate; flash tile sweep at N = 8192 picks this machine's tiles; N = 1024 to 131072 with interleaved paired rounds (7 rounds, 3 for N >= 65536; naive/blocked skipped where 4N^2 bytes > 80% of available memory); threads 1 to all cores at N = 16384. Raw times per round in `results/speedup_<host>.csv`. `bench/plot.py speedup` makes `results/fig_speedup.{pdf,png}`: (a) time per score element vs N, (b) speedup vs N with the middle half of rounds as bars and the L3 limit for K, V marked, (c) speedup vs threads.
 - 2026-11-22: Official run, our machine (8 threads, best tiles 256 x 64, within 0.3% of 64 x 64 and 128 x 64): flash vs naive 1.76x (1K), 1.96x (2K), 2.06x (4K), 2.04x (8K), 2.04x (16K), 2.47x (32K), **3.71x (64K)**; 128K: naive does not fit. vs blocked about 1.6x from 4K up. Threads at N = 16384: 1.60x (1), 1.62x (2), 1.65x (4), 2.04x (8). Flash's time per score element stays at 1.1 to 1.3 ns; naive's rises from 2.3 ns to 4.7 ns once K and V outgrow L3.
+- 2026-11-22: Arka's machine, N = 131072 exploration: flash --check error 1.5e-7 (peak 64 GiB); 3 rounds: naive 76.8 s, blocked 28.2 s, flash 21.5 s, 3.56x. Prediction confirmed: his jump comes at 131072 (K, V = 32 MiB > 19.25 MiB L3).
+- 2026-11-22: Official `speedup` run on Arka's machine (10 threads, best tiles 64 x 64, his desktop in use, busy limit 3 cores): flash vs naive 2.54x (1K, noisy), 2.10x, 2.08x, 2.48x, 2.31x, 2.26x (32K), 2.82x (64K), **3.81x (128K)**; vs blocked about 1.4x. Threads at N = 16384: 2.08x (1) up to 2.36x (10). Larger single thread speedup than ours, likely from lower per core bandwidth (15 vs 23 GB/s). `results/speedup_aalok.csv` copied back; `fig_speedup` has the main machine on top.
+- 2026-11-22: **Word report restructured around the speedup** (`report/report.docx`, 13 pages): abstract and introduction lead with the speedup; new Section 5.2 (main figure fig_speedup, table of times and speedups, why it jumps when K and V outgrow L3, second machine confirms, naive cannot run at 128K), 5.3 cores and head dimension, 5.4 to 5.8 memory traffic, tile size, memory footprint, simulator, small inputs; discussion of why the speedup needs fast arithmetic updated with measured single thread speedups; findings table. Build script kept outside the repo (scratchpad); `report.tex`/`report.pdf` are now out of date.
 
 ## Blockers / needs the user
 - (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).
@@ -166,6 +169,6 @@ Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/repor
 - First naive timings (single runs, core 2, not yet the official median of 5): N=512 0.018 s, 1024 0.072 s, 2048 0.279 s, 4096 1.12 s. Roughly 4x per doubling of N, as expected for N^2 work.
 
 ## Next steps
-1. Make the speedup the headline: official run with `attn_fast`, 8 threads, flash tiles 128 x 128, N = 1024 to 32768, d = 64 (and 16), median of 5; also threads 1 to 8 at the largest N. New figure: speedup vs N.
-2. Restructure the Word report around the speedup (fast build first, `-O2` results as "when Flash does not help").
-3. Optional: rerun on Arka's machine once his desktop is quiet.
+1. User reads the Word report and sends corrections.
+2. Decide what to do with the out of date LaTeX version (`report/report.tex`, `report.pdf`): update or delete.
+3. Optional: rerun the second machine when it is idle (its small N points are noisy).

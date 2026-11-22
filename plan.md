@@ -10,7 +10,8 @@ Plain C11 on the CPU plus a small Python simulator. No GPU, no CUDA.
 - Three C variants: naive, blocked, flash.
 - Python memory simulator that checks the paper's IO bounds.
 - Experiments E1 to E6, one command to rerun them, plots, report, talk.
-- **E7 (now the headline experiment):** naive vs blocked vs flash with fast arithmetic (`attn_fast`: SIMD + `-ffast-math` + OpenMP, 1 to 8 threads). Shows when data movement starts to matter and Flash starts to win. Clearly labelled as beyond the proposal.
+- **Main experiment `speedup` (2026-11-22):** fast build, all cores, interleaved paired rounds, N = 1024 to 131072, threads 1 to all cores, tile size picked per machine; `bench/run.py speedup`, `bench/plot.py speedup` (done on both machines).
+- **E7 (threads x head dimension):** naive vs blocked vs flash with fast arithmetic (`attn_fast`: SIMD + `-ffast-math` + OpenMP, 1 to 8 threads). Shows when data movement starts to matter and Flash starts to win. Clearly labelled as beyond the proposal.
 - Stretch (only if time is left): causal masking. Backward pass dropped.
 
 Machine and tool details: see `environment.md`.

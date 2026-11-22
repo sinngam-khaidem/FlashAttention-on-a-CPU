@@ -298,7 +298,9 @@ def e5():
 
 def speedup():
     import statistics
-    paths = sorted(RESULTS.glob("speedup_*.csv"))
+    order = list(MACHINE)            # main machine first, then the others
+    paths = sorted(RESULTS.glob("speedup_*.csv"),
+                   key=lambda p_: (order.index(p_.stem[8:]) if p_.stem[8:] in order else 99, p_.stem))
     if not paths:
         sys.exit("no results/speedup_*.csv; run bench/run.py speedup first")
     hosts = [list(csv.DictReader(open(p_))) for p_ in paths]
