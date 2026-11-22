@@ -163,40 +163,45 @@
 \end{frame}
 
 \begin{frame}{The Obstacle: Softmax Needs the Whole Row}
-  \vspace*{1mm}{\small\textbf{Goal:} compute $\mathbf{O}$ block by block in fast memory; never write $\mathbf{S}$ or $\mathbf{P}$ to slow memory.}
+  {\small\textbf{Goal:} compute $\mathbf{O}$ block by block in fast memory; never write $\mathbf{S}$ or $\mathbf{P}$ to slow memory.}\par\vspace{-2mm}
   \begin{columns}[T]
-    \begin{column}{0.42\textwidth}
-      \begin{notebox}{Products: fine in blocks}
-        \begin{itemize}
-          \item $S_{ij}=\mathbf{q}_i\cdot\mathbf{k}_j$ needs only row $i$ of $\mathbf{Q}$ and row $j$ of $\mathbf{K}$
-          \item $\mathbf{o}_i=\sum_j P_{ij}\,\mathbf{v}_j$ is a sum: add it up block by block
-        \end{itemize}
-      \end{notebox}
-    \end{column}
-    \begin{column}{0.54\textwidth}
-      \begin{important}{The softmax is not}
-        \[P_{ij}=\frac{e^{S_{ij}}}{\sum_{k=1}^{N} e^{S_{ik}}}\]
-        \vspace{-3mm}
-        \begin{center}
-        \begin{tikzpicture}[x=4.8mm, y=4.2mm, font=\tiny]
+    \begin{column}{0.55\textwidth}
+      \begin{important}{One row of attention}
+        {\centering $\displaystyle\mathbf{o}_i=\sum_{j} \frac{e^{S_{ij}-\hl{m_i}}}{\hl{\ell_i}}\,\mathbf{v}_j$\\[1pt]
+          {\footnotesize with $\hl{m_i}=\max_k S_{ik}$ and $\hl{\ell_i}=\sum_k e^{S_{ik}-m_i}$}\par}
+        \vspace{1mm}
+        {\centering
+        \begin{tikzpicture}[x=5.6mm, y=3.2mm, font=\tiny]
           \fill[imphead!25] (0,0) rectangle (3,1);
           \draw[gray!60, step=1] (0,0) grid (9,1);
           \draw[thick] (0,0) rectangle (3,1) (3,0) rectangle (6,1) (6,0) rectangle (9,1);
-          \node at (1.5,1.5) {block 1: here};
-          \node[text=gray] at (4.5,1.5) {not yet seen};
-          \node[text=gray] at (7.5,1.5) {not yet seen};
+          \node at (1.5,1.55) {block 1: here};
+          \node[text=gray] at (4.5,1.55) {not yet seen};
+          \node[text=gray] at (7.5,1.55) {not yet seen};
           \draw[decorate, decoration={brace, mirror, amplitude=3pt}] (0,-0.2) -- (9,-0.2)
-            node[midway, below=3pt] {the denominator needs all $N$ scores of row $i$};
-        \end{tikzpicture}
-        \end{center}
-        \vspace{-2mm}
-        So no $P_{ij}$ can be finished from one block.
+            node[midway, below=2pt, align=center] {the sum splits into blocks, but every term needs\\ $m_i$ and $\ell_i$, which depend on all $N$ scores};
+        \end{tikzpicture}\par}
       \end{important}
     \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{notebox}{Three ways out}
+        \begin{enumerate}\setlength{\itemsep}{2pt}
+          \item \textbf{Store $\mathbf{S}$}, softmax later\\
+            \hl{$N^2$ traffic} (naive)
+          \item \textbf{Two passes}: $m_i,\ell_i$, then $\mathbf{o}_i$\\
+            \hl{$\mathbf{K}$ and $\mathbf{QK}^\top$ twice}
+          \item \textbf{One pass}, using $m$, $\ell$ \emph{so far}\\
+            2 numbers per row \checkmark
+        \end{enumerate}
+      \end{notebox}
+    \end{column}
   \end{columns}
-  \begin{keypoints}{The fix: online softmax (next slide)}
-    Divide only at the end. Per row keep a running max $m$ (subtracted before $e^x$, to avoid overflow)
-    and a running sum $\ell$; rescale both when $m$ grows. Exact.
+  \begin{keypoints}{Why one pass works: online softmax (next slide)}
+    \begin{itemize}\setlength{\itemsep}{1pt}
+      \item $\ell_i$ is shared by every term: keep $\mathbf{o}_i$ unnormalised, divide once at the end
+      \item $m_i$ only prevents overflow, so any value shared by all terms works:\\
+        use the max so far, and when it grows, scale $\ell_i$ and $\mathbf{o}_i$ by $e^{m_{\text{old}}-m_{\text{new}}}$
+    \end{itemize}
   \end{keypoints}
 \end{frame}
 
