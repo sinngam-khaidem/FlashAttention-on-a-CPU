@@ -1,4 +1,4 @@
-% Slides for the project, in the style of FlashAttention_simple.pdf.
+% Slides for the project (Beamer, plain style with Important / Key Points / Note boxes).
 % Build:  cd report && tectonic -X compile slides.tex
 % Figures: ../results/slide_*.pdf (bench/plot.py slides) and figures/fig_cache_hierarchy.pdf
 \documentclass[aspectratio=169,11pt]{beamer}
@@ -295,7 +295,7 @@
           \texttt{src/flash.c} & tiles + online softmax, \hl{no $N\times N$} \\
           \texttt{src/common.h} & allocation, inputs, threads \\
           \texttt{src/main.c} & command line, timing, check \\
-          \texttt{tests/test\_all.py} & 32 correctness tests \\
+          \texttt{tests/test\_all.py} & 23 correctness tests \\
           \texttt{bench/run.py, plot.py} & experiments and figures \\
         \end{tabular}
       \end{notebox}
@@ -502,10 +502,10 @@ for (i0 = 0; i0 < N; i0 += Br) {
 \begin{frame}{Testing}
   \begin{columns}[T]
     \begin{column}{0.52\textwidth}
-      \begin{keypoints}{32 tests (pytest), tolerance $10^{-5}$}
+      \begin{keypoints}{23 tests (pytest), tolerance $10^{-5}$}
         \begin{itemize}
           \item Naive vs float64 NumPy; $N=1$: $\mathbf{O}$ must equal $\mathbf{V}$ exactly
-          \item Flash vs naive (\texttt{--check}), 20 cases:
+          \item Flash vs naive (\texttt{--check}), 13 cases:
             \begin{itemize}
               \item tiles from $8\times8$ to $256\times256$, non-square
               \item $N$ not a multiple of the tile ($N=100$, $7\times13$)

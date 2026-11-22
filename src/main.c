@@ -1,7 +1,6 @@
 /* attn: run one attention variant once and print one CSV line.
  *
  *   ./attn naive   N           [options]
- *   ./attn blocked N [B]       [options]   tile size B (default 32)
  *   ./attn flash   N [Br Bc]   [options]   tile sizes Br, Bc (default 32 32)
  *
  * options:
@@ -14,7 +13,7 @@
  *               (E6: at small N one call takes microseconds, too short to time alone)
  *
  * Output: variant,N,d,Br,Bc,seconds,max_err
- *   Br, Bc are 0 for naive and B, B for blocked. max_err is empty without --check.
+ *   Br, Bc are 0 for naive. max_err is empty without --check.
  *   "seconds" covers only the attention call(s), not setup or checking.
  */
 #define _POSIX_C_SOURCE 199309L   /* for clock_gettime */
@@ -35,7 +34,6 @@ static void usage(void)
 {
     fprintf(stderr,
             "usage: attn naive   N          [--d D] [--seed S] [--repeat R] [--check] [--dump FILE]\n"
-            "       attn blocked N [B]      [...same options]\n"
             "       attn flash   N [Br Bc]  [...same options]\n");
     exit(2);
 }
@@ -79,9 +77,6 @@ int main(int argc, char **argv)
     int Br = 0, Bc = 0;
     if (!strcmp(variant, "naive")) {
         if (ntiles != 0) usage();
-    } else if (!strcmp(variant, "blocked")) {
-        if (ntiles > 1) usage();
-        Br = Bc = ntiles ? tiles[0] : 32;
     } else if (!strcmp(variant, "flash")) {
         if (ntiles == 1) usage();
         Br = ntiles ? tiles[0] : 32;
@@ -101,9 +96,8 @@ int main(int argc, char **argv)
 
     double t0 = now_sec();
     for (int r = 0; r < repeat; r++) {
-        if (!strcmp(variant, "naive"))        attn_naive(Q, K, V, O, N, d);
-        else if (!strcmp(variant, "blocked")) attn_blocked(Q, K, V, O, N, d, Br);
-        else                                  attn_flash(Q, K, V, O, N, d, Br, Bc);
+        if (!strcmp(variant, "naive")) attn_naive(Q, K, V, O, N, d);
+        else                           attn_flash(Q, K, V, O, N, d, Br, Bc);
     }
     double secs = (now_sec() - t0) / repeat;
 

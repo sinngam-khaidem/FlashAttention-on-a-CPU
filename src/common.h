@@ -12,7 +12,6 @@
 #include <stdlib.h>
 
 void attn_naive(const float *Q, const float *K, const float *V, float *O, int N, int d);
-void attn_blocked(const float *Q, const float *K, const float *V, float *O, int N, int d, int B);
 void attn_flash(const float *Q, const float *K, const float *V, float *O, int N, int d,
                 int Br, int Bc);
 
