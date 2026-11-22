@@ -14,7 +14,7 @@ Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/repor
 | 2 | Blocked + flash, E1 correctness, E7 fast build | done |
 | 3 | Simulator, E5 | done |
 | 4 | Benchmarks E2, E3, E4, E6 + plots | done (E7 on Arka's machine still optional) |
-| 5 | Report + talk | report done; slides not made (user's choice) |
+| 5 | Report + talk | done: Word report and slides |
 
 ## Done
 - 2026-11-21: Read the proposal. Checked the machine (i7-9700K, L1d 32 KiB, L2 256 KiB, L3 12 MiB, 46 GiB RAM, native Linux). Wrote plan.md and status.md.
@@ -61,6 +61,7 @@ Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/repor
 - 2026-11-22: Official `speedup` run on Arka's machine (10 threads, best tiles 64 x 64, his desktop in use, busy limit 3 cores): flash vs naive 2.54x (1K, noisy), 2.10x, 2.08x, 2.48x, 2.31x, 2.26x (32K), 2.82x (64K), **3.81x (128K)**; vs blocked about 1.4x. Threads at N = 16384: 2.08x (1) up to 2.36x (10). Larger single thread speedup than ours, likely from lower per core bandwidth (15 vs 23 GB/s). `results/speedup_aalok.csv` copied back; `fig_speedup` has the main machine on top.
 - 2026-11-22: **Word report restructured around the speedup** (`report/report.docx`, 13 pages): abstract and introduction lead with the speedup; new Section 5.2 (main figure fig_speedup, table of times and speedups, why it jumps when K and V outgrow L3, second machine confirms, naive cannot run at 128K), 5.3 cores and head dimension, 5.4 to 5.8 memory traffic, tile size, memory footprint, simulator, small inputs; discussion of why the speedup needs fast arithmetic updated with measured single thread speedups; findings table. Build script kept outside the repo (scratchpad); `report.tex`/`report.pdf` are now out of date.
 - 2026-11-22: Simplified figures at the user's request. fig_speedup: 6 panels to 2 ((a) main machine cost per score element, naive vs flash, with the L3 limit and the 128K does-not-fit note; (b) speedup over naive vs N, one line per machine, each machine's L3 limit dotted; no error bars, no over-blocked lines, no threads panel: those numbers are in Table 3 and the text). fig_e7: 2 panels to 1 (gain over blocked vs threads, one line per d, main machine). fig_e6: 2 panels to 1 (speedup over naive). Report captions and references updated; still 13 pages.
+- 2026-11-22: Slides: `report/slides.tex` (Beamer 16:9, 15 slides, `make slides`) in the style of the user's template `report/FlashAttention_simple.pdf`: colours sampled from it (titles #3B5675; Important #AE2121, Key Points #861935, Note #2C5D8A boxes with a light left bar), page number bottom right. Story: problem, Flash idea, CPU as GPU stand-in, what we built, Flash loop and tile choice, setup, main result, why the jump (K vs L3), memory traffic, speedup needs fast arithmetic, theory, summary. Three slide figures drawn at slide size by `bench/plot.py slides` (Latin Modern Sans from tectonic's cache, so they match Beamer): `results/slide_speedup`, `slide_traffic`, `slide_theory`.
 
 ## Blockers / needs the user
 - (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).

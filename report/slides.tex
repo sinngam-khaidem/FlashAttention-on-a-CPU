@@ -1,0 +1,362 @@
+% Slides for the project, in the style of FlashAttention_simple.pdf.
+% Build:  cd report && tectonic -X compile slides.tex
+% Figures: ../results/slide_*.pdf (bench/plot.py slides) and figures/fig_cache_hierarchy.pdf
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{algpseudocode}
+\usepackage[most]{tcolorbox}
+\graphicspath{{../results/}{figures/}}
+
+% ---- colours taken from the template ----
+\definecolor{titleblue}{HTML}{3B5675}
+\definecolor{imphead}{HTML}{AE2121}\definecolor{impbody}{HTML}{FBF4F4}\definecolor{impbar}{HTML}{DB9B9B}
+\definecolor{keyhead}{HTML}{861935}\definecolor{keybody}{HTML}{F9F3F5}\definecolor{keybar}{HTML}{C997A4}
+\definecolor{notehead}{HTML}{2C5D8A}\definecolor{notebody}{HTML}{F4F7F9}\definecolor{notebar}{HTML}{A0B6CA}
+\newcommand{\hl}[1]{\textcolor{imphead}{#1}}
+
+% ---- plain theme like the template ----
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{frametitle}{fg=titleblue}
+\setbeamerfont{frametitle}{size=\Large}
+\setbeamercolor{title}{fg=titleblue}
+\setbeamercolor{itemize item}{fg=titleblue!70}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{footline}{\hfill{\color{gray}\scriptsize\insertframenumber}\hspace*{4mm}\vspace*{3mm}}
+
+% ---- the three boxes ----
+\newcommand{\mkbox}[4]{% name, label, head, body/bar prefix
+  \newtcolorbox{#1}[1]{enhanced, colback=#4body, colframe=#3, coltitle=white,
+    fonttitle=\bfseries\small, fontupper=\small, title={#2: ##1}, boxrule=0pt, arc=1.5pt,
+    left=7pt, right=5pt, top=2pt, bottom=2pt, toptitle=1.5pt, bottomtitle=1.5pt,
+    before skip=3pt, after skip=4pt,
+    overlay={\fill[#4bar] (interior.south west) rectangle ([xshift=3pt]interior.north west);}}}
+\mkbox{important}{Important}{imphead}{imp}
+\mkbox{keypoints}{Key Points}{keyhead}{key}
+\mkbox{notebox}{Note}{notehead}{note}
+
+\title{Flash Attention on a CPU}
+\subtitle{IO-aware attention on the CPU cache hierarchy}
+\author{Sinngam Khaidem}
+\date{Computer Systems course project, November 2026}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \centering\vspace{6mm}
+  {\usebeamercolor[fg]{title}\usebeamerfont{title}\huge Flash Attention on a CPU\par}
+  \vspace{2mm}{\usebeamercolor[fg]{title}\large IO-aware attention on the CPU cache hierarchy\par}
+  \vspace{8mm}{\normalsize Sinngam Khaidem\par}
+  \vspace{2mm}{\small\color{gray} Computer Systems course project, November 2026\par}
+\end{frame}
+
+\begin{frame}{Outline}
+  \vspace{2mm}
+  \begin{enumerate}\setlength{\itemsep}{5pt}
+    \item Problem: attention moves an $N\times N$ matrix through memory
+    \item Idea: Flash Attention (tiling + online softmax)
+    \item What we built: naive, blocked and Flash attention in C, plus a memory simulator
+    \item Main result: speedup over naive attention on two CPUs
+    \item Why: cache sizes, memory traffic, arithmetic speed, theory
+    \item Summary and limitations
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{The Problem}
+  \begin{columns}[T]
+    \begin{column}{0.53\textwidth}
+      \begin{important}{Attention is quadratic}
+        Given $\mathbf{Q},\mathbf{K},\mathbf{V}\in\mathbb{R}^{N\times d}$:
+        \[\mathbf{S}=\mathbf{Q}\mathbf{K}^\top/\sqrt{d},\quad \mathbf{P}=\mathrm{softmax}(\mathbf{S}),\quad \mathbf{O}=\mathbf{P}\mathbf{V}\]
+        $\mathbf{S},\mathbf{P}\in\mathbb{R}^{N\times N}$ are written to memory and read back.
+      \end{important}
+      \begin{keypoints}{Sizes}
+        \begin{itemize}
+          \item Inputs and output: $O(Nd)$
+          \item $\mathbf{S}$ and $\mathbf{P}$: $O(N^2)$ in time \emph{and} memory
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{notebox}{One head, float32, $d=64$}
+        \centering
+        \begin{tabular}{rrr}
+          \toprule $N$ & $\mathbf{Q}$ & $\mathbf{S}$ \\ \midrule
+          4K & 1 MiB & 64 MiB \\
+          64K & 16 MiB & 16 GiB \\
+          128K & 32 MiB & \hl{64 GiB} \\ \bottomrule
+        \end{tabular}\\[3pt]
+        \footnotesize Our main machine has 46 GiB of RAM.
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Flash Attention: Never Store $N\times N$}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \begin{keypoints}{Tiling}
+        \begin{itemize}
+          \item Split $\mathbf{Q}$ into blocks of $B_r$ rows, $\mathbf{K},\mathbf{V}$ into blocks of $B_c$ rows
+          \item Each $\mathbf{K},\mathbf{V}$ block passes through fast memory once per $\mathbf{Q}$ block
+          \item The $N\times N$ matrix is never written
+        \end{itemize}
+      \end{keypoints}
+      \begin{notebox}{IO bounds (Dao et al.\ 2022)}
+        Standard: $\Theta(Nd+N^2)$\\
+        Flash: $\Theta(N^2d^2/M)$, \ $M$ = fast memory size
+      \end{notebox}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \begin{important}{Online softmax keeps it exact}
+        Per row keep a running max $m$, sum $\ell$ and output $o$. For each new block:
+        \[\begin{aligned}
+          m' &= \max(m,\ \max_j s_j)\\
+          \ell' &= e^{m-m'}\ell + \textstyle\sum_j e^{s_j-m'}\\
+          o' &= e^{m-m'}o + \textstyle\sum_j e^{s_j-m'}v_j
+        \end{aligned}\]
+        At the end, $o/\ell$ is the exact output.
+      \end{important}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{A CPU as a Stand-in for a GPU}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \includegraphics[width=\linewidth]{fig_cache_hierarchy.pdf}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \begin{keypoints}{Analogy}
+        \begin{itemize}
+          \item L1, L2 (private) $\approx$ GPU SRAM
+          \item DRAM $\approx$ GPU HBM
+        \end{itemize}
+      \end{keypoints}
+      \begin{notebox}{Differences}
+        \begin{itemize}
+          \item Hardware decides what stays in cache
+          \item Prefetchers hide waiting, not traffic
+          \item L3 is shared by all cores
+        \end{itemize}
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{What We Built}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{notebox}{Three variants, plain C11}
+        \centering\footnotesize
+        \begin{tabular}{lll}
+          \toprule Variant & How & Stores $N\times N$ \\ \midrule
+          naive & row by row & yes \\
+          blocked & $32\times32$ tiles & yes \\
+          Flash & tiles + online softmax & \hl{no} \\ \bottomrule
+        \end{tabular}
+      \end{notebox}
+      \begin{keypoints}{Fair comparison}
+        \begin{itemize}
+          \item Same compiler flags for all (AVX2 + OpenMP)
+          \item Flash only changes how data moves
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \begin{important}{Correct first}
+        53 tests against NumPy and naive.\\
+        Max error $\le 1.7\times10^{-7}$, up to $N = 131{,}072$.
+      \end{important}
+      \begin{notebox}{Simulator (Python)}
+        A fast memory of $M$ floats; counts every load and store; fails if over $M$.
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{The Flash Loop}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \scriptsize
+      \begin{algorithmic}[1]
+        \For{each block $\mathbf{Q}_i$ of $B_r$ rows}
+          \State $m\gets-\infty$, $\ell\gets0$, $\mathbf{O}_i\gets0$
+          \For{each block $\mathbf{K}_j,\mathbf{V}_j$ of $B_c$ rows}
+            \State $\mathbf{S}\gets\mathbf{Q}_i\mathbf{K}_j^\top/\sqrt{d}$ \Comment{tile stays in cache}
+            \State update $m$, $\ell$, $\mathbf{O}_i$ (online softmax)
+          \EndFor
+          \State $\mathbf{O}_i\gets\mathbf{O}_i/\ell$
+        \EndFor
+      \end{algorithmic}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{keypoints}{Choosing the tiles}
+        \begin{itemize}
+          \item $B_c = 64$: a $\mathbf{K}$ plus $\mathbf{V}$ block is 32 KiB $=$ L1
+          \item $B_r$ as large as L2 allows: fewer passes over $\mathbf{K},\mathbf{V}$
+          \item Picked by a quick sweep per machine: $256\times64$ (i7), $64\times64$ (i9)
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Setup}
+  \begin{notebox}{Two machines}
+    \centering\small
+    \begin{tabular}{lll}
+      \toprule & Main: i7-9700K & Second: i9-10900X \\ \midrule
+      Cores & 8 & 10 \\
+      L2 per core / L3 & 256 KiB / 12 MiB & 1 MiB / 19.25 MiB \\
+      RAM & 46 GiB & 125 GiB \\ \bottomrule
+    \end{tabular}
+  \end{notebox}
+  \begin{keypoints}{Method}
+    \begin{itemize}
+      \item All cores, one thread per core, $d = 64$, float32
+      \item Each round runs naive, blocked and Flash back to back; median of 7 rounds
+    \end{itemize}
+  \end{keypoints}
+\end{frame}
+
+\begin{frame}{Main Result: Flash Is 2 to 3.8$\times$ Faster}
+  \centering
+  \includegraphics[width=0.82\linewidth]{slide_speedup.pdf}\\[-1mm]
+  {\scriptsize\color{gray} Left: main machine. Dotted: $\mathbf{K}$ and $\mathbf{V}$ no longer fit in L3.}
+  \begin{keypoints}{Results}
+    \begin{itemize}
+      \item About $2\times$ from $N = 4$K; $3.7\times$ (i7, 64K) and $3.8\times$ (i9, 128K)
+      \item At 128K naive needs 64 GiB and cannot run on the i7; Flash: 22 s, 134 MiB
+    \end{itemize}
+  \end{keypoints}
+\end{frame}
+
+\begin{frame}{Why the Speedup Jumps}
+  \begin{important}{Naive rescans all of $\mathbf{K}$ and $\mathbf{V}$ for every query row}
+    Once $\mathbf{K}$ and $\mathbf{V}$ outgrow the L3, every row goes back to DRAM.
+  \end{important}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{notebox}{Does $\mathbf{K}$ fit in L3? (i7: 12 MiB, i9: 19.25 MiB)}
+        \centering\small
+        \begin{tabular}{rrcc}
+          \toprule $N$ & size of $\mathbf{K}$ & i7 & i9 \\ \midrule
+          32K & 8 MiB & fits & fits \\
+          64K & 16 MiB & \hl{no} & fits \\
+          128K & 32 MiB & \hl{no} & \hl{no} \\ \bottomrule
+        \end{tabular}
+      \end{notebox}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{keypoints}{Predicted, then confirmed}
+        \begin{itemize}
+          \item Jump at 64K on the i7, at 128K on the i9
+          \item Flash's tiles always fit in L2: its cost stays at $\approx$1.2 ns per element
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Where the Speedup Comes From: Memory Traffic}
+  \begin{columns}[c]
+    \begin{column}{0.47\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{slide_traffic.pdf}\\
+      {\scriptsize\color{gray} Hardware counters, one core, scalar code}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \begin{keypoints}{Counters at $N = 8$K}
+        \begin{itemize}
+          \item Flash: \hl{40$\times$ fewer} lines from DRAM
+          \item Naive: 15$\times$ more L1 misses (blocking fixes this)
+        \end{itemize}
+      \end{keypoints}
+      \begin{important}{But on one scalar core: no speedup}
+        All three take $\approx$66 ns per element: the slow arithmetic hides the memory traffic.
+      \end{important}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{The Speedup Needs Fast Arithmetic}
+  \begin{notebox}{Time for the arithmetic vs moving naive's data ($N = 4$K)}
+    \centering\small
+    \begin{tabular}{lccc}
+      \toprule Setup & Arithmetic & Moving data & Flash speedup (16K) \\ \midrule
+      scalar, 1 core & 1123 ms & $\approx$9 ms & none \\
+      vector, 1 core & 202 ms & $\approx$9 ms & 1.6$\times$ \\
+      vector, 8 cores & 39 ms & $\approx$7 ms & 2.0$\times$ \\
+      A100 GPU (estimate) & $\approx$14 $\mu$s & $\approx$80 $\mu$s & up to 3$\times$ (paper) \\ \bottomrule
+    \end{tabular}
+  \end{notebox}
+  \begin{keypoints}{The faster the arithmetic, the more data movement matters}
+    \begin{itemize}
+      \item More cores: 1.6$\times$ (1 thread) $\to$ 2.0$\times$ (8 threads)
+      \item Smaller $d$: gain over blocked 1.14$\times$ ($d=128$) $\to$ 1.78$\times$ ($d=16$)
+    \end{itemize}
+  \end{keypoints}
+\end{frame}
+
+\begin{frame}{The Theory Holds}
+  \begin{columns}[c]
+    \begin{column}{0.47\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{slide_theory.pdf}\\
+      {\scriptsize\color{gray} Simulator, $N = 8$K, $d = 64$}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \begin{notebox}{Log-log slope of traffic}
+        \centering\small
+        \begin{tabular}{lcc}
+          \toprule vary & Flash & paper \\ \midrule
+          $N$ & 1.93 & 2 \\
+          $d$ & 2.1 & 2 \\
+          $M$ & $-1.1$ & $-1$ \\ \bottomrule
+        \end{tabular}\\[2pt]
+        \footnotesize Standard attention: $\approx2$ in $N$, flat in $M$
+      \end{notebox}
+      \begin{keypoints}{More fast memory}
+        \begin{itemize}
+          \item helps Flash ($\propto 1/M$), not standard attention
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Summary}
+  \begin{important}{The takeaway}
+    An IO-aware algorithm saves time in proportion to the time spent on IO.
+  \end{important}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{keypoints}{Results}
+        \begin{itemize}
+          \item $2\times$ faster from $N = 4$K
+          \item $3.7$ to $3.8\times$ once $\mathbf{K},\mathbf{V}$ leave L3
+          \item Runs where naive cannot (128K)
+          \item Theory matches the simulator
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{notebox}{Limitations}
+        \begin{itemize}
+          \item Forward pass, one head, float32
+          \item No gain on one scalar core or when data fits in cache
+          \item Second machine was in use: noisier
+        \end{itemize}
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[plain]
+  \centering\vspace{18mm}
+  {\usebeamercolor[fg]{title}\huge Thank you\par}
+  \vspace{4mm}{\color{gray}\small Questions?\par}
+\end{frame}
+
+\end{document}

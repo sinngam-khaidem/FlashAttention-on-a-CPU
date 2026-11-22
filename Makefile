@@ -34,7 +34,12 @@ report: report/report.pdf
 report/report.pdf: report/report.tex results/*.pdf report/figures/*.pdf
 	cd report && tectonic -X compile report.tex
 
+# The slides (Beamer, style of report/FlashAttention_simple.pdf). Figures: bench/plot.py slides.
+slides: report/slides.pdf
+report/slides.pdf: report/slides.tex results/slide_*.pdf
+	cd report && tectonic -X compile slides.tex
+
 clean:
 	rm -f attn attn_fast
 
-.PHONY: all test bench report clean
+.PHONY: all test bench report slides clean

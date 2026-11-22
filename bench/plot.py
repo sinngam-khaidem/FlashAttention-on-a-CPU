@@ -23,6 +23,8 @@ x = threads, one line per head dimension d. Colors: one blue ramp, light (small 
 to dark (large d), validated with the dataviz palette checker (ordinal, light mode).
 """
 import csv
+import glob
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -283,10 +285,7 @@ def e5():
     axes[0].set_ylabel(r"floats moved (slow $\leftrightarrow$ fast)")
     axes[0].plot([], [], color=INK2, lw=0.9, ls=(0, (3, 2)), label="paper bound (scaled)")
     axes[0].legend(frameon=False, fontsize=6.5, loc="upper left")
-    fig.tight_layout()
-    for ext in ("pdf", "png"):
-        fig.savefig(RESULTS / f"fig_e5.{ext}", dpi=300, bbox_inches="tight")
-    print("wrote", RESULTS / "fig_e5.pdf")
+    save(fig, "fig_e5")
 
 
 def speedup():
@@ -387,12 +386,102 @@ def e7():
     save(fig, "fig_e7")
 
 
+def slides():
+    """Three simple figures for the slides (report/slides.tex), drawn at slide size with
+    large text in Latin Modern Sans (Beamer's font, taken from tectonic's cache if present):
+    slide_speedup (full width), slide_traffic and slide_theory (half width each)."""
+    import statistics
+    from matplotlib import font_manager
+    for f_ in glob.glob(os.path.expanduser("~/.cache/tectonic/**/lmsans10-*.otf"), recursive=True):
+        font_manager.fontManager.addfont(f_)
+    rc = {"font.family": "sans-serif", "font.sans-serif": ["Latin Modern Sans", "DejaVu Sans"],
+          "font.size": 9, "mathtext.fontset": "cm", "axes.formatter.use_mathtext": True}
+    with plt.rc_context(rc):
+        # main result: cost per element (main machine) + speedup (all machines)
+        order = list(MACHINE)
+        paths = sorted(RESULTS.glob("speedup_*.csv"),
+                       key=lambda p_: (order.index(p_.stem[8:]) if p_.stem[8:] in order else 99))
+
+        def by_n(path):
+            out = {}
+            for r in csv.DictReader(open(path)):
+                if r["part"] == "N":
+                    out.setdefault(int(r["N"]), []).append(r)
+            return dict(sorted(out.items()))
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(5.6, 2.3))
+        data = by_n(paths[0])
+        ns = list(data)
+        for v in ("naive", "flash"):
+            color, marker = VARIANT[v]
+            pts = [(n, statistics.median(float(r[v + "_s"]) for r in rs) * 1e9 / n ** 2)
+                   for n, rs in data.items() if rs[0][v + "_s"]]
+            ax1.plot(*zip(*pts), color=color, lw=2, marker=marker, ms=5, mec="white", zorder=3)
+            ax1.annotate(v, pts[-1], xytext=(5, 0), textcoords="offset points", va="center")
+        ax1.annotate("naive:\ndoes not\nfit (64 GiB)", (ns[-1], 0.75), xycoords=("data", "axes fraction"),
+                     ha="center", va="top", fontsize=7.5, color=INK2)
+        ax1.axvline(L3_BYTES_OF[paths[0].stem[8:]] / 256, color=INK2, lw=0.8, ls=":")
+        ax2.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)))
+        for k, path in enumerate(paths):
+            host = path.stem[8:]
+            color, marker = [(RAMP[3], "o"), (RAMP[1], "s")][k % 2]
+            pts = [(n, statistics.median(float(r["naive_s"]) / float(r["flash_s"]) for r in rs))
+                   for n, rs in by_n(path).items() if rs[0]["naive_s"]]
+            ax2.plot(*zip(*pts), color=color, lw=2, marker=marker, ms=5, mec="white", zorder=3,
+                     label=MACHINE.get(host, host).replace(", ", " (") + ")")
+            ax2.annotate(f"{pts[-1][1]:.1f}×", pts[-1], xytext=(-6 if k == 0 else 6, 0),
+                         textcoords="offset points", va="center", ha="right" if k == 0 else "left")
+            ax2.axvline(L3_BYTES_OF[host] / 256, color=color, lw=0.8, ls=":")
+        for ax in (ax1, ax2):
+            log2_xticks(ax, ns)
+            ax.set_xticklabels([f"{n // 1024}K" if n in (1024, 4096, 16384, 65536) else "" for n in ns])
+            ax.set_xlim(ns[0] / 1.3, ns[-1] * 2.2)
+            ax.set_ylim(0, None)
+            style(ax, "sequence length N")
+        ax1.set_ylabel("ns per score element")
+        ax2.set_ylabel("speedup over naive (×)")
+        ax2.legend(frameon=False, fontsize=7.5, loc="lower right")
+        save(fig, "slide_speedup")
+
+        # memory traffic: lines from DRAM vs N (scalar build, one core)
+        rows = read("e2")
+        fig, ax = plt.subplots(figsize=(2.75, 2.2))
+        for v, (color, marker) in VARIANT.items():
+            sel = [r for r in rows if r["variant"] == v]
+            xs, ys = [int(r["N"]) for r in sel], [float(r["l3_misses"]) for r in sel]
+            ax.plot(xs, ys, color=color, lw=2, marker=marker, ms=5, mec="white", zorder=3)
+            ax.annotate(v, (xs[-1], ys[-1]), xytext=(5, -5 if v == "blocked" else 4 if v == "naive" else 0),
+                        textcoords="offset points", va="center")
+        log2_xticks(ax, xs)
+        ax.set_xticklabels([f"{n // 1024}K" if n >= 1024 else str(n) for n in xs])
+        ax.set_xlim(xs[0] / 1.3, xs[-1] * 2.6)
+        ax.set_yscale("log")
+        style(ax, "sequence length N", "lines from DRAM")
+        save(fig, "slide_traffic")
+
+        # theory: simulated traffic vs fast memory size M
+        rows = [r for r in read("e5") if r["sweep"] == "M"]
+        fig, ax = plt.subplots(figsize=(2.75, 2.2))
+        for v in ("naive", "blocked", "flash"):
+            color, marker = VARIANT[v]
+            sel = [r for r in rows if r["variant"] == v]
+            xs, ys = [int(r["M"]) for r in sel], [int(r["traffic"]) for r in sel]
+            ax.plot(xs, ys, color=color, lw=2, marker=marker, ms=5, mec="white", zorder=3)
+            ax.annotate(v, (xs[-1], ys[-1]), xytext=(5, 0), textcoords="offset points", va="center")
+        log2_xticks(ax, xs)
+        ax.set_xticklabels([f"{x // 1024}K" for x in xs])
+        ax.set_xlim(xs[0] / 1.3, xs[-1] * 2.6)
+        ax.set_yscale("log")
+        style(ax, "fast memory M (floats)", "floats moved")
+        save(fig, "slide_theory")
+
+
 if __name__ == "__main__":
-    figs = {"e2": e2, "e3": e3, "e4": e4, "e5": e5, "e6": e6, "e7": e7, "speedup": speedup}
+    figs = {"e2": e2, "e3": e3, "e4": e4, "e5": e5, "e6": e6, "e7": e7, "speedup": speedup,
+            "slides": slides}
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     if which == "all":
         for name, fn in figs.items():
-            if name in ("e7", "speedup") and not list(RESULTS.glob(f"{name}_*.csv")):
+            if name in ("e7", "speedup", "slides") and not list(RESULTS.glob("speedup_*.csv" if name == "slides" else f"{name}_*.csv")):
                 continue
             fn()
     else:
