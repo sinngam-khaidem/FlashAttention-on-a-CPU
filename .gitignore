@@ -1,0 +1,9 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# build outputs (make rebuilds them)
+attn
+attn_fast
+tests/stream

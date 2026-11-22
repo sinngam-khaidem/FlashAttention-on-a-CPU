@@ -1,0 +1,129 @@
+# Status
+
+Last updated: 2026-11-22
+
+## Current phase
+Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
+
+## Progress
+
+| # | Phase | State |
+|---|---|---|
+| 0 | Setup (venv, perf) | done |
+| 1 | Harness + naive (Makefile, common.h, main.c, naive.c) | done |
+| 2 | Blocked + flash, E1 correctness, E7 fast build | done |
+| 3 | Simulator, E5 | not started |
+| 4 | Benchmarks E2, E3, E4, E6 + plots | started: E7 part of run.py / plot.py done |
+| 5 | Report + talk | not started |
+
+## Done
+- 2026-11-21: Read the proposal. Checked the machine (i7-9700K, L1d 32 KiB, L2 256 KiB, L3 12 MiB, 46 GiB RAM, native Linux). Wrote plan.md and status.md.
+- 2026-11-21: Wrote environment.md: hardware and software requirements vs what we have, full cache geometry, data size vs cache predictions, noise sources, viva answers. Verified `/usr/bin/time -v` reports peak memory accurately. Confirmed gcc 9.4 `-O2` does not auto-vectorise.
+- 2026-11-22: Demonstrated scalar vs SIMD code on a small loop (`-O2` gives `mulss/addss`, `-O3 -march=native` gives 8 `vfmadd...ps`).
+- 2026-11-22: Created Python venv `.venv` (Python 3.12, numpy 2.5.5, matplotlib 3.11.2, pytest 9.2.0) with uv.
+- 2026-11-22: Made two paper style figures with `report/figures/make_cache_diagrams.py`: `fig_cache_hierarchy` (L1/L2/L3/DRAM of the i7-9700K) and `fig_set_associative` (how an 8-way cache uses tag / set index / offset). Saved as PDF, PNG and SVG.
+- 2026-11-22: User installed perf 5.15.178 and set `perf_event_paranoid = 1`. Tested all events on a 64 MiB streaming program. `L1-dcache-load-misses` is exactly `l1d.replacement`. Found that the hardware prefetcher hides most demand misses: `LLC-load-misses` = 68 K while `longest_lat_cache.miss` = 6.0 M (about 5.2 M lines really came from DRAM). Chose a final list of 7 events that runs without multiplexing.
+- 2026-11-22: Added to environment.md where perf events come from (PMU, Intel event lists, generic vs Intel names) and what the hardware prefetcher is.
+
+- 2026-11-22: Plan rewritten to be minimal at the user's request: one binary `attn`, about 10 files, 5 phases. Dropped the separate correctness program, per experiment scripts, separate NumPy prototype, and the backward pass.
+- 2026-11-22: Phase 1 done. Wrote `Makefile`, `src/common.h`, `src/main.c`, `src/naive.c`, `tests/test_all.py`. Builds with no warnings. `make test`: 4 passed (naive vs float64 NumPy for N = 4, 16, 128, plus N = 1 where O must equal V exactly). Max abs error about 1e-7 (N = 4 to 1024), 100x below the 1e-5 tolerance.
+- 2026-11-22: Phase 2 done. Wrote `src/blocked.c` (B x B tiles for QK^T and PV, still stores N x N) and `src/flash.c` (Br x Bc tiles + online softmax, no N x N). `main.c` now takes `blocked N [B]` and `flash N [Br Bc]` (defaults 32) and prints `variant,N,d,Br,Bc,seconds,max_err`. Added 21 E1 tests (proposal sizes, tile sweep range, N not divisible by tiles, tile > N, N = 1, d = 32 and 128) plus flash vs NumPy. `make test`: 25 passed. Mutation check: flash with the rescale step removed gives error 2.1e-2, so the tests do catch online softmax bugs.
+- 2026-11-22: First perf look at N = 4096 (single runs). Flash moves far less data but is not faster yet (see Results).
+- 2026-11-22: Investigated why flash was 20% slower. Ruled out (by measurement): exp latency (moving exp to its own loop changed nothing), tile size / L1 fit (6.4 to 6.8 G cycles for every tile from 8 to 128), 4K aliasing, store forwarding, machine clears. The P x V loop compiles to identical instructions in naive and flash. Cause found: the Skylake "JCC erratum" microcode fix. Flash's hot loop had a jump crossing a 32 byte boundary, so it ran from the slow legacy decoder (8.3 G uops from MITE vs 0.5 G for naive). Fix: added `-Wa,-mbranches-within-32B-boundaries` to CFLAGS (same for all variants, no arithmetic change). After the fix: naive 5.39 G cycles, blocked 5.40 G, flash 5.44 G. Tests still pass (25/25).
+- 2026-11-22: Found background noise: VS Code's `cpptools` at 100% CPU shares the L3 and raised flash's L3 misses from 0.21 M to 6.5 M (naive barely changes since its 64 MiB matrix never fits in L3 anyway). Official runs need a quiet machine.
+- 2026-11-22: Investigated whether the CPU itself is the reason flash shows no speedup. Measured DRAM read bandwidth: 23 GB/s (1 core), 32 GB/s (8 cores). Built the same code faster in steps (scratchpad only, project code unchanged) and compared naive vs flash: no speedup at `-O2` 1 core, `-O3 -march=native` 1 core, or `-O3 -march=native -ffast-math` 1 core (naive still only 8.6% stalled on memory). With `-ffast-math` + OpenMP on 8 cores: flash 1.32x faster at N = 4096 and 8192; naive 9.6% of cycles stalled on DRAM vs 0.0% for flash; L3 misses 11.1 M vs 0.1 M (N = 8192). Conclusion: the speedup appears only when arithmetic is fast enough that data movement becomes a real share of the time.
+- 2026-11-22: E7 added to the plan (user agreed) and built. `src/common.h` has a `PARALLEL_FOR` macro (OpenMP only when built with `-fopenmp`, otherwise empty). Marked the row loops in naive (3) and blocked (3) and the Q block loop in flash; flash now allocates its small scratch buffers per Q block so threads do not share them. New Makefile target `attn_fast` (`-O3 -march=native -ffast-math -fopenmp`, needs `-ldl`). 7 new tests for the fast build (vs NumPy and vs naive, 8 threads). `make test`: 32 passed. Checked the `-O2` build is unchanged: naive 5.39 G, flash 5.42 G cycles.
+- 2026-11-22: Added blocked to the E7 runs. Found that in `attn_fast` gcc uses glibc's 8-wide vector exp (`_ZGVdN8v_expf`) for the softmax loops of naive and blocked, but flash called exp one value at a time because exp was mixed into its P V loop. Changed flash.c to compute p = exp(s - m_new) for the tile row in its own loop, then do P V (closer to the paper's P~ = exp(S - m~)). Flash now uses vector exp too. Tests 32/32 pass; `-O2` flash 5.37 G cycles (was 5.42 G).
+- 2026-11-22: Re-ran E7 (median of 5). Flash vs naive grows from 1.32x (1 thread) to 1.80x (8 threads). Flash vs blocked grows from 0.99x to 1.29x: this is the part due to removing the N x N DRAM traffic (fusion), and it only appears as more cores share the DRAM. Note: 8 thread timings varied between sessions earlier (naive 0.154 s vs 0.237 s), so Phase 4 must use medians on a quiet machine.
+- 2026-11-22: Ran E7 on Arka's machine (`ssh arka@10.0.116.252`, project copied to `~/sinngam_workspace/flash-attention-reimpl/`, only src/, Makefile, tests/test_all.py). Built with gcc 13.3 (no warnings), 32/32 tests pass there, all variants use vector exp. perf not usable there (`perf_event_paranoid` = 4, would need Arka's sudo), so timings only. Arka's own Python job was running during the run (load average 3.7 to 7), so the 8 and 10 thread rows are the least reliable.
+- 2026-11-22: Arka set up Intel MBA on his machine (resctrl mounted in MB/s mode, group `flashexp` capped at 32000, owned by arka so we can change the cap without sudo). Findings: (1) the MB/s mode is a slow feedback loop: 10 threads stayed at about 82 GB/s for 7 s, then settled at 33 GB/s, so short benchmark runs would never feel it. (2) The per-group bandwidth counters (MBM) are accurate (80.7 GB/s reported vs about 83 GB/s measured). (3) Measured with MBM, naive moves 1.43 GB of DRAM traffic per run at N = 8192 and flash 0.03 GB (48x less), but naive's DRAM bandwidth peaks at only about 12 GB/s (20 threads), far below 32 GB/s. So a 32 GB/s cap would not change any result; the capped rerun was not done.
+- 2026-11-22: Correction to the earlier E7 reading: naive does not stop scaling because DRAM bandwidth is saturated (it uses at most about 12 to 15% of it). The slowdown comes from waiting on the shared memory system: L3 traffic (naive has about 30x more L2 misses than flash) and DRAM latency (naive was stalled on DRAM 9.6% of cycles at 8 threads on our machine). Flash avoids both.
+- 2026-11-22: Head dimension sweep (`attn_fast`, 8 threads, N = 8192, median of 3, our machine). Flash vs blocked grows as d shrinks: 1.14x (d = 128), 1.29x (64), 1.54x (32), 1.76x (16). Flash vs naive stays about 1.8 to 1.9x. With `-O2` on 1 core, d = 16 gives only 1.06x (N = 4096). Matches the paper's bound: the IO ratio standard / flash is about M / d^2, so smaller d means a bigger advantage.
+- 2026-11-22: Wrote `bench/run.py` (E7 part) and `bench/plot.py` (E7 part). run.py builds `attn_fast`, checks correctness for every variant and d before timing, refuses to run if other programs use more than 0.5 cores (measured from /proc/stat during a 1 s pause; the load average was useless because it counts our own runs), takes the median of 5, and writes `results/e7_<host>.csv`. plot.py makes `results/fig_e7.{pdf,png}` (one row per machine; ordinal blue ramp validated with the dataviz checker).
+- 2026-11-22: Official E7 grid on our machine (threads 1, 2, 4, 8 x d 16, 32, 64, 128, N = 8192): `results/e7_cvigdesktop1.csv`. Flash vs blocked rises with more threads AND with smaller d: from 0.95x (1 thread, d = 128) to 1.78x (8 threads, d = 16). Flash vs naive: about 1.3 to 1.4x up to 4 threads, 1.77 to 1.89x at 8 threads.
+- 2026-11-22: Tried the same grid on Arka's machine (threads up to 20). The quiet check stopped it after 2 rows: Arka was using his desktop (browser + editors, about 0.8 cores). Needs a quiet slot.
+- 2026-11-22: Put the project under git (branch `main`, first commit). `.gitignore` leaves out `.venv/`, Python caches and the built binaries (`attn`, `attn_fast`, `tests/stream`). Not pushed yet: no GitHub remote (SSH key not added to GitHub, `gh` not installed).
+
+## Blockers / needs the user
+- (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).
+- CPU governor is `powersave`. For timing runs, `performance` would reduce noise (optional, needs sudo).
+- E7 on Arka's machine needs a quiet slot (he was using his desktop on 2026-11-22). Command there: `cd ~/sinngam_workspace/flash-attention-reimpl && python3 bench/run.py e7 --threads 1,2,4,8,10,20`, then copy `results/e7_aalok.csv` back.
+- Arka's machine still has the bandwidth limiting group set up (`/sys/fs/resctrl/flashexp`, cap 32000 MB/s, no processes in it). Harmless, but when we are done Arka should undo it: `sudo rmdir /sys/fs/resctrl/flashexp && sudo umount /sys/fs/resctrl`.
+- Git push needs a remote: create an empty repo on GitHub and add `~/.ssh/id_ed25519.pub` to GitHub (Settings, SSH keys), then `git remote add origin <url> && git push -u origin main`.
+- RAM type and speed unknown (optional, for the report): `sudo dmidecode -t memory`.
+
+## Decisions made
+- flash.c computes the exp of a tile row in its own loop (before P V) so the fast build can vectorise it. Same math, same results.
+- E7 added (2026-11-22): fast arithmetic build `attn_fast`, 1 to 8 threads. E1 to E6 stay exactly as in the proposal with `attn`.
+- Build flag `-Wa,-mbranches-within-32B-boundaries` added for all variants, to remove the JCC erratum code placement artifact.
+- Official measurements need a quiet machine: close VS Code (its `cpptools` process loads the shared L3). run.py should check the load average before measuring.
+- perf event list for all experiments: `cycles, instructions, L1-dcache-load-misses, l2_rqsts.miss, l2_rqsts.demand_data_rd_miss, LLC-load-misses, longest_lat_cache.miss` (all with `:u`). Keeps the proposal's events and adds L2 and prefetch inclusive L3 misses.
+- perf is the main tool; cachegrind becomes an optional cross check (no prefetcher).
+- `attn --dump` writes the exact Q, K, V, O to a file so Python checks C on the same inputs (no need to copy the C random generator into Python).
+- Known issue for Phase 4: `perf stat` counts the whole process, including filling Q, K, V. That is tiny for large N but matters for small N (E6). Handle it in run.py (for example by subtracting a run that skips attention).
+- Python environment via `uv` in a project venv (neither miniconda Python 3.14 nor /usr/bin/python3 3.8 has numpy).
+- Minimal layout: one binary `attn` (naive / blocked / flash chosen on the command line), one pytest file, one benchmark script, one plot script. The simulator's NumPy flash doubles as the reference for debugging online softmax.
+
+## Results so far
+- Naive accuracy: max abs error 8.9e-8 (N=4), 1.1e-7 (N=16), 9.1e-8 (N=128), 9.7e-8 (N=1024) vs float64 NumPy.
+- E1 (proposal sizes): blocked error is exactly 0 for N = 128, 512, 2048 (it does the same float operations in the same order as naive). Flash: 1.2e-7, 1.2e-7, 1.6e-7. All below 1e-5.
+- First counters, N = 4096, d = 64, tiles 32, single runs on core 2:
+
+  | | naive | blocked | flash |
+  |---|---|---|---|
+  | cycles | 5.34 G | 5.36 G | 6.42 G |
+  | instructions | 17.42 G | 17.46 G | 17.50 G |
+  | L1-dcache-load-misses | 137.3 M | 8.0 M | 9.2 M |
+  | l2_rqsts.miss | 179.7 M | 9.9 M | 6.0 M |
+  | LLC-load-misses (demand) | 36 K | 85 K | 2.9 K |
+  | longest_lat_cache.miss (all L3 misses, ~DRAM lines) | 3.37 M | 3.71 M | 0.21 M |
+
+  (Measured before the JCC fix and on a quiet machine. Cycles after the fix: naive 5.39 G, blocked 5.40 G, flash 5.44 G.)
+
+  Reading: blocking cuts L1/L2 misses about 17x but not DRAM traffic (blocked still writes and rereads the 64 MiB N x N matrix: about 3 x 1 M lines, which matches 3.4 M). Flash also cuts DRAM traffic 16x. But runtime does not improve: all three run the same number of instructions, and the scalar `-O2` code is limited by arithmetic, not memory (the prefetcher hides naive's DRAM latency). The lower flash IPC was the JCC erratum, now fixed.
+- E7 (`attn_fast`, N = 8192, median of 5, after the vector exp fix, not yet official):
+
+  | threads | naive | blocked | flash | flash vs naive | flash vs blocked |
+  |---|---|---|---|---|---|
+  | 1 | 0.842 s | 0.631 s | 0.638 s | 1.32x | 0.99x |
+  | 2 | 0.429 s | 0.326 s | 0.320 s | 1.34x | 1.02x |
+  | 4 | 0.253 s | 0.182 s | 0.167 s | 1.51x | 1.09x |
+  | 8 | 0.154 s | 0.111 s | 0.086 s | 1.80x | 1.29x |
+
+  Stall breakdown at 8 threads (before the exp fix): naive stalled 21.8% of cycles beyond L2 and 9.6% on DRAM; blocked 15.3% and 14.0%; flash 0.1% and 0.0%.
+  Reading: with 1 thread, flash = blocked, so the gain over naive is plain cache blocking. As cores are added, flash pulls ahead of blocked too, because only flash avoids writing and rereading the N x N matrix through the shared DRAM.
+- E7 on Arka's machine (i9-10900X, 10 cores / 20 threads, quad channel DDR4; `attn_fast`, N = 8192, median of 5; threads on separate physical cores up to 10, hyperthreads at 20). DRAM read bandwidth: 15.2 GB/s (1 thread), 80.7 GB/s (10 threads), 52.5 GB/s (20 threads).
+
+  | threads | naive | blocked | flash | flash vs naive | flash vs blocked |
+  |---|---|---|---|---|---|
+  | 1 | 1.505 s | 0.851 s | 0.781 s | 1.93x | 1.09x |
+  | 2 | 0.819 s | 0.456 s | 0.403 s | 2.03x | 1.13x |
+  | 4 | 0.390 s | 0.228 s | 0.196 s | 1.99x | 1.16x |
+  | 8 | 0.216 s | 0.192 s | 0.170 s | 1.27x | 1.13x |
+  | 10 | 0.211 s | 0.154 s | 0.134 s | 1.58x | 1.15x |
+  | 20 | 0.195 s | 0.155 s | 0.108 s | 1.81x | 1.44x |
+
+  Reading: (1) flash already wins 1.93x on one core there, probably because memory latency is higher on that chip's mesh design and one core gets less bandwidth (15 vs 23 GB/s). (2) Naive stops scaling after about 8 threads; flash keeps scaling. This is not DRAM bandwidth saturation (naive uses at most about 12 GB/s of 80 GB/s, measured with MBM) but waiting on L3 traffic and DRAM latency. (3) The fusion part (flash vs blocked) grows to 1.44x at 20 threads, the largest seen so far.
+- E7 official grid, our machine (`results/e7_cvigdesktop1.csv`, figure `results/fig_e7.pdf`), flash vs blocked / flash vs naive:
+
+  | threads | d = 16 | d = 32 | d = 64 | d = 128 |
+  |---|---|---|---|---|
+  | 1 | 1.20x / 1.32x | 1.11x / 1.33x | 0.99x / 1.38x | 0.95x / 1.39x |
+  | 2 | 1.24x / 1.35x | 1.15x / 1.37x | 1.02x / 1.40x | 0.97x / 1.41x |
+  | 4 | 1.37x / 1.47x | 1.26x / 1.44x | 1.10x / 1.44x | 1.02x / 1.43x |
+  | 8 | 1.78x / 1.89x | 1.57x / 1.82x | 1.30x / 1.80x | 1.14x / 1.77x |
+- Time for the math vs time to move naive's data (N = 4096, about 215 MB of DRAM traffic, 4.3 GFLOP):
+
+  | Setup | math (measured) | data at measured bandwidth | flash speedup |
+  |---|---|---|---|
+  | `-O2`, 1 core | 1123 ms | about 9 ms | none |
+  | `-O3 -march=native -ffast-math`, 1 core | 202 ms | about 9 ms | none |
+  | same, 8 cores (OpenMP) | 39 ms | about 7 ms | 1.32x |
+  | A100 GPU (spec sheet, fp16) | about 14 us | about 80 us | 2 to 4x in the paper |
+
+- Why flash is still not faster (N = 4096): naive is stalled on memory for only 5% of its cycles (`cycle_activity.stalls_mem_any` 0.29 G of 5.39 G) and on DRAM for 0.2% (`stalls_l3_miss` 0.010 G). Naive moves about 3.4 M lines x 64 B = 215 MB in 1.1 s, about 0.2 GB/s, a small fraction of what DDR4 can deliver. Each N x N element costs 2d = 128 multiply-adds but only 12 bytes of traffic, and the scalar arithmetic is slow, so arithmetic is the bottleneck. Flash removes traffic that was not slowing naive down.
+- First naive timings (single runs, core 2, not yet the official median of 5): N=512 0.018 s, 1024 0.072 s, 2048 0.279 s, 4096 1.12 s. Roughly 4x per doubling of N, as expected for N^2 work.
+
+## Next steps
+1. sim/memsim.py: two level memory with capacity M, explicit load/store counting, naive / blocked / flash on top of it.
+2. Simulator tests in test_all.py; sweep N, d, M and fit log-log slopes (E5).
