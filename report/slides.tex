@@ -60,9 +60,9 @@
     \item Problem: attention moves an $N\times N$ matrix through memory
     \item Why that is slow: the memory hierarchy and standard attention
     \item Idea: split the softmax, so the $N\times N$ matrix is never stored
-    \item Implementation: naive and Flash in C, tiles, threads, tests, simulator
+    \item Implementation: naive and Flash in C, tiles, threads, tests
     \item Main result: speedup over naive attention on two CPUs
-    \item Why it works: cache sizes, memory traffic, arithmetic speed, theory
+    \item Why it works: cache sizes, memory traffic, arithmetic speed
   \end{enumerate}
 \end{frame}
 
@@ -295,8 +295,7 @@
           \texttt{src/flash.c} & tiles + online softmax, \hl{no $N\times N$} \\
           \texttt{src/common.h} & allocation, inputs, threads \\
           \texttt{src/main.c} & command line, timing, check \\
-          \texttt{sim/memsim.py} & memory simulator (Python) \\
-          \texttt{tests/test\_all.py} & 53 correctness tests \\
+          \texttt{tests/test\_all.py} & 32 correctness tests \\
           \texttt{bench/run.py, plot.py} & experiments and figures \\
         \end{tabular}
       \end{notebox}
@@ -503,7 +502,7 @@ for (i0 = 0; i0 < N; i0 += Br) {
 \begin{frame}{Testing}
   \begin{columns}[T]
     \begin{column}{0.52\textwidth}
-      \begin{keypoints}{53 tests (pytest), tolerance $10^{-5}$}
+      \begin{keypoints}{32 tests (pytest), tolerance $10^{-5}$}
         \begin{itemize}
           \item Naive vs float64 NumPy; $N=1$: $\mathbf{O}$ must equal $\mathbf{V}$ exactly
           \item Flash vs naive (\texttt{--check}), 20 cases:
@@ -517,48 +516,12 @@ for (i0 = 0; i0 < N; i0 += Br) {
       \end{keypoints}
     \end{column}
     \begin{column}{0.44\textwidth}
-      \begin{notebox}{Simulator tests}
-        \begin{itemize}
-          \item Same output as NumPy and the C code
-          \item Never holds more than $M$ floats
-          \item Traffic equals hand counts
-        \end{itemize}
+      \begin{notebox}{How \texttt{--check} works}
+        Runs naive on the same inputs (same seed) and prints the largest absolute difference from the output being tested.
       \end{notebox}
       \begin{important}{Before every benchmark}
         Nothing is timed until \texttt{--check} passes. Largest error: $1.7\times10^{-7}$ (up to $N = 128$K).
       \end{important}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-\begin{frame}[fragile]{The Memory Simulator}
-  \begin{columns}[T]
-    \begin{column}{0.55\textwidth}
-\begin{lstlisting}[language=Python]
-mem = Memory(M, Q=Q, K=K, V=V)  # slow memory
-q = mem.load("Q", rows)       # counts reads
-o = mem.alloc(br, d)          # fast scratch
-...
-mem.store("O", rows, cols, o) # counts writes
-mem.free(q, o)
-# over M floats held: FastMemoryFull
-\end{lstlisting}
-      \vspace{1mm}
-      {\footnotesize Naive and Flash are the C loops rewritten with explicit loads and stores. Nothing can be used without being loaded, so every float moved is counted.\par}
-    \end{column}
-    \begin{column}{0.41\textwidth}
-      \begin{keypoints}{Why a simulator}
-        \begin{itemize}
-          \item A real cache is managed by hardware: we cannot set $M$
-          \item Here $M$ is exact, so the theory can be tested
-        \end{itemize}
-      \end{keypoints}
-      \begin{notebox}{Flash tiles from $M$}
-        \footnotesize\raggedright
-        $B_c=\min(d,\, M/4d)$\\
-        $B_r$: largest with $2B_rd+2B_cd+B_rB_c+3B_r\le M$\\[2pt]
-        Traffic $=2Nd+2Nd\,\lceil N/B_r\rceil\approx 4N^2d^2/M$
-      \end{notebox}
     \end{column}
   \end{columns}
 \end{frame}
@@ -663,33 +626,6 @@ mem.free(q, o)
   \end{keypoints}
 \end{frame}
 
-\begin{frame}{The Theory Holds}
-  \begin{columns}[c]
-    \begin{column}{0.47\textwidth}
-      \centering
-      \includegraphics[width=\linewidth]{slide_theory.pdf}\\
-      {\scriptsize\color{gray} Simulator, $N = 8$K, $d = 64$}
-    \end{column}
-    \begin{column}{0.5\textwidth}
-      \begin{notebox}{Log-log slope of traffic}
-        \centering\small
-        \begin{tabular}{lcc}
-          \toprule vary & Flash & paper \\ \midrule
-          $N$ & 1.93 & 2 \\
-          $d$ & 2.1 & 2 \\
-          $M$ & $-1.1$ & $-1$ \\ \bottomrule
-        \end{tabular}\\[2pt]
-        \footnotesize Naive: 2.0 in $N$, flat in $M$
-      \end{notebox}
-      \begin{keypoints}{More fast memory}
-        \begin{itemize}
-          \item helps Flash ($\propto 1/M$), not naive attention
-        \end{itemize}
-      \end{keypoints}
-    \end{column}
-  \end{columns}
-\end{frame}
-
 \begin{frame}{Summary}
   \begin{important}{The takeaway}
     An IO-aware algorithm saves time in proportion to the time spent on IO.
@@ -701,7 +637,6 @@ mem.free(q, o)
           \item $2\times$ faster from $N = 4$K
           \item $3.7$ to $3.8\times$ once $\mathbf{K},\mathbf{V}$ leave L3
           \item Runs where naive cannot (128K)
-          \item Theory matches the simulator
         \end{itemize}
       \end{keypoints}
     \end{column}
