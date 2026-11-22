@@ -1,8 +1,8 @@
 # Plan: IO-Aware Flash Attention on the CPU Cache Hierarchy
 
-Source of truth: `IO-Aware Flash Attention on the CPU Cache Hierarchy.docx` (the proposal).
+**Main goal (user, 2026-11-22): show the speedup Flash Attention gives over naive attention.** The proposal (`IO-Aware Flash Attention on the CPU Cache Hierarchy.docx`) is guidance only, not a strict spec. Its scalar `-O2` single core rule hides any speedup, so the fast build (`attn_fast`: SIMD + multi-core) is now the headline setup; the `-O2` results stay as the explanation of when Flash does not help.
 Plain C11 on the CPU plus a small Python simulator. No GPU, no CUDA.
-**Guiding rule: keep it minimal.** Deliver exactly what the proposal promises, with as few files and moving parts as possible.
+**Guiding rule: keep it minimal.** As few files and moving parts as possible. Fairness rule: every variant gets the same compiler flags and code quality; Flash may only change data movement.
 
 ## Scope
 
@@ -10,7 +10,7 @@ Plain C11 on the CPU plus a small Python simulator. No GPU, no CUDA.
 - Three C variants: naive, blocked, flash.
 - Python memory simulator that checks the paper's IO bounds.
 - Experiments E1 to E6, one command to rerun them, plots, report, talk.
-- **E7 (our addition, agreed 2026-11-22):** naive vs blocked vs flash with fast arithmetic (`attn_fast`: SIMD + `-ffast-math` + OpenMP, 1 to 8 threads). Shows when data movement starts to matter and Flash starts to win. Clearly labelled as beyond the proposal.
+- **E7 (now the headline experiment):** naive vs blocked vs flash with fast arithmetic (`attn_fast`: SIMD + `-ffast-math` + OpenMP, 1 to 8 threads). Shows when data movement starts to matter and Flash starts to win. Clearly labelled as beyond the proposal.
 - Stretch (only if time is left): causal masking. Backward pass dropped.
 
 Machine and tool details: see `environment.md`.

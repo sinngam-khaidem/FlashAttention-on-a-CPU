@@ -3,6 +3,7 @@
  * All matrices are row major float arrays:
  *   Q, K, V, O have N rows and d columns, element (i, k) is at X[i*d + k].
  */
+
 #ifndef COMMON_H
 #define COMMON_H
 
@@ -10,7 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-/* ---- the attention variants (one per .c file) ---- */
 void attn_naive(const float *Q, const float *K, const float *V, float *O, int N, int d);
 void attn_blocked(const float *Q, const float *K, const float *V, float *O, int N, int d, int B);
 void attn_flash(const float *Q, const float *K, const float *V, float *O, int N, int d,
@@ -27,14 +27,17 @@ void attn_flash(const float *Q, const float *K, const float *V, float *O, int N,
 #define PARALLEL_FOR
 #endif
 
-/* ---- helpers ---- */
 
-/* Allocate n floats, aligned to a 64 byte cache line. Exits on failure. */
 static inline float *alloc_floats(size_t n)
 {
     size_t bytes = n * sizeof(float);
-    bytes = (bytes + 63) / 64 * 64;          /* aligned_alloc needs a multiple of 64 */
+
+    // Round up bytes to next multiple of 64.
+    bytes = (bytes + 63) / 64 * 64;
+
+    // aligned_alloc(alignment, size) requires alignment to be a power of two and size to be a multiple of alignment.
     float *p = aligned_alloc(64, bytes);
+
     if (!p) {
         fprintf(stderr, "out of memory (%zu bytes)\n", bytes);
         exit(1);

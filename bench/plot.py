@@ -1,7 +1,11 @@
 """Make report figures from results/*.csv.
 
   .venv/bin/python bench/plot.py all     every figure whose CSV exists
-  .venv/bin/python bench/plot.py e2 | e3 | e4 | e5 | e6 | e7
+  .venv/bin/python bench/plot.py e2 | e3 | e4 | e5 | e6 | e7 | speedup
+
+speedup (main figure): one row per machine (results/speedup_<host>.csv). (a) runtime vs N,
+(b) flash's speedup vs N (solid: over naive, dashed: over blocked; bars = middle half of
+the rounds), (c) speedup vs threads.
 
 E2: runtime per score element, L1 misses, lines from DRAM, vs N.
 E3: flash tile sweep: runtime and misses vs tile size, cache limits marked.
@@ -204,6 +208,7 @@ def e6():
     ax.legend(frameon=False, fontsize=6.5, loc="upper left")
     style(ax, "sequence length N", "speedup over naive (×)", "(b) speedup over naive")
     save(fig, "fig_e6")
+L3_BYTES_OF = {"cvigdesktop1": 12 * 2**20, "aalok": 19.25 * 2**20}
 MACHINE = {"cvigdesktop1": "i7-9700K, 8 cores", "aalok": "i9-10900X, 10 cores"}
 
 
@@ -291,6 +296,102 @@ def e5():
     print("wrote", RESULTS / "fig_e5.pdf")
 
 
+def speedup():
+    import statistics
+    paths = sorted(RESULTS.glob("speedup_*.csv"))
+    if not paths:
+        sys.exit("no results/speedup_*.csv; run bench/run.py speedup first")
+    hosts = [list(csv.DictReader(open(p_))) for p_ in paths]
+    fig, axes = plt.subplots(len(hosts), 3, figsize=(7.0, 2.5 * len(hosts)), squeeze=False)
+    fcolor = VARIANT["flash"][0]
+
+    def groups(rows, part, key):
+        out = {}
+        for r in rows:
+            if r["part"] == part:
+                out.setdefault(int(r[key]), []).append(r)
+        return dict(sorted(out.items()))
+
+    def ratio_stats(rs, base):
+        q = sorted(float(r[base + "_s"]) / float(r["flash_s"]) for r in rs if r[base + "_s"])
+        if not q:
+            return None
+        lo, hi = (statistics.quantiles(q, n=4)[0], statistics.quantiles(q, n=4)[2]) if len(q) > 1 else (q[0], q[0])
+        return statistics.median(q), lo, hi
+
+    for row, rows in enumerate(hosts):
+        host = rows[0]["host"]
+        tiles = f"{rows[-1]['Br']}×{rows[-1]['Bc']}"
+        threads = max(int(r["threads"]) for r in rows)
+        # (a) time per score element (runtime / N^2): flat = no slowdown beyond the N^2 work
+        ax = axes[row][0]
+        byn = groups(rows, "N", "N")
+        ns = list(byn)
+        for v, (color, marker) in VARIANT.items():
+            pts = [(n, statistics.median(float(r[v + "_s"]) for r in rs) * 1e9 / n ** 2)
+                   for n, rs in byn.items() if rs[0][v + "_s"]]
+            ax.plot([p_[0] for p_ in pts], [p_[1] for p_ in pts], color=color, lw=2, marker=marker,
+                    ms=4.5, mec="white", mew=0.9, zorder=3, label=v)
+        missing = [n for n, rs in byn.items() if not rs[0]["naive_s"]]
+        if missing:
+            gib = 4 * missing[0] ** 2 / 2 ** 30
+            ax.text(missing[0], 0.21, f"naive, blocked:\n{gib:.0f} GiB N×N\ndoes not fit", ha="right",
+                    va="top", transform=ax.get_xaxis_transform(), fontsize=6, color=INK2)
+        log2_xticks(ax, ns)
+        ax.set_xticklabels([f"{n // 1024}K" for n in ns], fontsize=6.5)
+        ax.set_ylim(0, None)
+        style(ax, "sequence length N", "time per score element (ns)", f"(a) runtime / N², {threads} threads")
+        if row == 0:
+            ax.legend(frameon=False, fontsize=6.5, loc="upper center")
+        # (b) speedup vs N
+        ax = axes[row][1]
+        ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
+        for base, ls, mfc in (("naive", "-", fcolor), ("blocked", (0, (4, 2)), "white")):
+            st = [(n, ratio_stats(rs, base)) for n, rs in byn.items()]
+            st = [(n, x) for n, x in st if x]
+            xs = [n for n, _ in st]
+            med = [x[0] for _, x in st]
+            err = [[x[0] - x[1] for _, x in st], [x[2] - x[0] for _, x in st]]
+            ax.errorbar(xs, med, yerr=err, color=fcolor, lw=1.8 if base == "naive" else 1.2, ls=ls,
+                        marker="o", ms=4.5, mfc=mfc, mec=fcolor, capsize=2, elinewidth=0.8, zorder=3,
+                        label=f"over {base}")
+            ax.annotate(f"{med[-1]:.2f}×", (xs[-1], med[-1]), xytext=(5, 0), textcoords="offset points",
+                        va="center", fontsize=6.5, color=INK)
+        l3 = L3_BYTES_OF.get(host)
+        if l3:
+            vline(ax, l3 / (64 * 4), "K, V > L3", y=0.1, ha="right")
+        log2_xticks(ax, ns)
+        ax.set_xticklabels([f"{n // 1024}K" for n in ns], fontsize=6.5)
+        ax.set_xlim(ns[0] / 1.3, ns[-1] * 1.6)
+        ax.set_ylim(0, None)
+        style(ax, "sequence length N", "speedup of flash (×)", f"(b) speedup, flash tiles {tiles}")
+        if row == 0:
+            ax.legend(frameon=False, fontsize=6.5, loc="upper left")
+        # (c) speedup vs threads
+        ax = axes[row][2]
+        ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
+        byt = groups(rows, "threads", "threads")
+        ths = list(byt)
+        for base, ls, mfc in (("naive", "-", fcolor), ("blocked", (0, (4, 2)), "white")):
+            st = [(t_, ratio_stats(rs, base)) for t_, rs in byt.items()]
+            med = [x[0] for _, x in st]
+            err = [[x[0] - x[1] for _, x in st], [x[2] - x[0] for _, x in st]]
+            ax.errorbar(ths, med, yerr=err, color=fcolor, lw=1.8 if base == "naive" else 1.2, ls=ls,
+                        marker="o", ms=4.5, mfc=mfc, mec=fcolor, capsize=2, elinewidth=0.8, zorder=3)
+            ax.annotate(f"{med[-1]:.2f}×", (ths[-1], med[-1]), xytext=(5, 0), textcoords="offset points",
+                        va="center", fontsize=6.5, color=INK)
+        ax.set_xlim(ths[0] / 1.3, ths[-1] * 1.6)
+        log2_xticks(ax, ths)
+        ax.set_ylim(0, None)
+        nfix = rows[[r["part"] for r in rows].index("threads")]["N"] if any(r["part"] == "threads" for r in rows) else ""
+        style(ax, "threads", "speedup of flash (×)", f"(c) speedup vs threads, N = {int(nfix) // 1024}K")
+        axes[row][0].set_ylabel(f"{MACHINE.get(host, host)}\ntime per score element (ns)")
+    ymax = max(a_.get_ylim()[1] for a_ in list(axes[:, 1]) + list(axes[:, 2]))
+    for a_ in list(axes[:, 1]) + list(axes[:, 2]):
+        a_.set_ylim(0, ymax)
+    save(fig, "fig_speedup")
+
+
 def e7():
     data = load_e7()
     if not data:
@@ -339,11 +440,11 @@ def e7():
 
 
 if __name__ == "__main__":
-    figs = {"e2": e2, "e3": e3, "e4": e4, "e5": e5, "e6": e6, "e7": e7}
+    figs = {"e2": e2, "e3": e3, "e4": e4, "e5": e5, "e6": e6, "e7": e7, "speedup": speedup}
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     if which == "all":
         for name, fn in figs.items():
-            if name == "e7" and not list(RESULTS.glob("e7_*.csv")):
+            if name in ("e7", "speedup") and not list(RESULTS.glob(f"{name}_*.csv")):
                 continue
             fn()
     else:
