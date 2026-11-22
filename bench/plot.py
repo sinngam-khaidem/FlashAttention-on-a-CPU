@@ -1,7 +1,12 @@
 """Make report figures from results/*.csv.
 
-  .venv/bin/python bench/plot.py e5
-  .venv/bin/python bench/plot.py e7
+  .venv/bin/python bench/plot.py all     every figure whose CSV exists
+  .venv/bin/python bench/plot.py e2 | e3 | e4 | e5 | e6 | e7
+
+E2: runtime per score element, L1 misses, lines from DRAM, vs N.
+E3: flash tile sweep: runtime and misses vs tile size, cache limits marked.
+E4: peak resident memory vs N, measured and predicted.
+E6: small N: time per call and speedup over naive.
 
 E5: simulator traffic vs N, d and M (log-log), one line per algorithm, with the paper's
 bounds (scaled by one constant each) dashed. Variant colors: categorical slots 1 to 3,
@@ -41,6 +46,164 @@ RAMP = ["#86b6ef", "#3987e5", "#1c5cab", "#0d366b"]   # blue 250, 400, 550, 700
 VARIANT = {   # same color and marker for a variant in every figure
     "flash": ("#2a78d6", "o"), "blocked": ("#eb6834", "s"), "naive": ("#1baf7a", "^")}
 L1_FLOATS, L2_FLOATS = 8192, 65536   # i7-9700K: 32 KiB and 256 KiB of float32
+L1_BYTES, L2_BYTES, L3_BYTES = 32 * 1024, 256 * 1024, 12 * 2**20
+
+
+def read(name):
+    path = RESULTS / f"{name}.csv"
+    if not path.exists():
+        sys.exit(f"no results/{name}.csv; run bench/run.py {name} first")
+    return list(csv.DictReader(open(path)))
+
+
+def style(ax, xlabel=None, ylabel=None, title=None):
+    ax.grid(axis="y", color=GRID, lw=0.6, zorder=0)
+    ax.spines[["top", "right"]].set_visible(False)
+    if xlabel:
+        ax.set_xlabel(xlabel)
+    if ylabel:
+        ax.set_ylabel(ylabel)
+    if title:
+        ax.set_title(title, fontsize=7.5, loc="left", color=INK)
+
+
+def log2_xticks(ax, xs):
+    ax.set_xscale("log", base=2)
+    ax.set_xticks(xs)
+    ax.set_xticklabels([str(x) for x in xs], fontsize=6.5)
+    ax.minorticks_off()
+
+
+def vline(ax, x, text, y=0.98, ha="left"):
+    ax.axvline(x, color=INK2, lw=0.6, ls=":", zorder=1)
+    ax.text(x, y, f" {text} " if ha == "left" else f"{text} ", transform=ax.get_xaxis_transform(),
+            va="top", ha=ha, fontsize=6, color=INK2)
+
+
+def variant_lines(ax, rows, x, y, scale=1.0, label_end=False):
+    for v, (color, marker) in VARIANT.items():
+        sel = [r for r in rows if r["variant"] == v]
+        xs = [float(r[x]) for r in sel]
+        ys = [float(r[y]) * scale for r in sel]
+        ax.plot(xs, ys, color=color, lw=2, marker=marker, ms=5, mec="white", mew=1.0,
+                zorder=3, label=v)
+        if label_end:
+            ax.annotate(v, (xs[-1], ys[-1]), xytext=(5, 0), textcoords="offset points",
+                        va="center", fontsize=6.5, color=INK)
+
+
+def save(fig, name):
+    fig.tight_layout()
+    for ext in ("pdf", "png"):
+        fig.savefig(RESULTS / f"{name}.{ext}", dpi=300, bbox_inches="tight")
+    print("wrote", RESULTS / f"{name}.pdf")
+
+
+def e2():
+    rows = read("e2")
+    ns = sorted({int(r["N"]) for r in rows})
+    for r in rows:
+        r["ns_per_elem"] = float(r["seconds"]) * 1e9 / int(r["N"]) ** 2
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.4))
+    panels = [("ns_per_elem", "time per score element (ns)", "(a) runtime / N²", False),
+              ("l1_misses", "lines into L1", "(b) L1 misses", True),
+              ("l3_misses", "lines from DRAM", "(c) L3 misses (incl. prefetch)", True)]
+    for ax, (col, ylabel, title, logy) in zip(axes, panels):
+        variant_lines(ax, rows, "N", col)
+        log2_xticks(ax, ns)
+        if logy:
+            ax.set_yscale("log")
+        else:
+            ax.set_ylim(0, None)
+        # where naive's N x N matrix (4 N^2 bytes) stops fitting in L2 and L3
+        if col != "ns_per_elem":
+            vline(ax, (L3_BYTES / 4) ** 0.5, "N×N > L3", y=0.04)
+        style(ax, "sequence length N", ylabel, title)
+    axes[0].legend(frameon=False, fontsize=6.5, loc="lower right")
+    save(fig, "fig_e2")
+
+
+def e3():
+    rows = read("e3")
+    e2rows = {(int(r["N"]), r["variant"]): r for r in read("e2")} if (RESULTS / "e2.csv").exists() else {}
+    n = int(rows[0]["N"])
+    bs = [int(r["Br"]) for r in rows]
+    color, marker = VARIANT["flash"]
+    # L1: what each Q row rereads is the K and V blocks (2 B d floats = 512 B bytes),
+    #     so L1 reuse ends when they alone fill L1: B = 64.
+    # L2: the whole working set, 4 (B^2 + 258 B) bytes at d = 64, fills L2 at B = 158.
+    fits = {"K, V blocks = L1": L1_BYTES / 512,
+            "working set = L2": (-258 + (258 ** 2 + L2_BYTES) ** 0.5) / 2}
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.4))
+    panels = [("seconds", "runtime (s)", f"(a) runtime, N = {n}"),
+              ("l1_misses", "lines into L1", "(b) L1 misses"),
+              ("l2_misses", "L2 misses", "(c) L2 misses (incl. prefetch)")]
+    for ax, (col, ylabel, title) in zip(axes, panels):
+        ys = [float(r[col]) for r in rows]
+        ax.plot(bs, ys, color=color, lw=2, marker=marker, ms=5, mec="white", mew=1.0,
+                zorder=3, label="flash")
+        refs = {v: float(e2rows[n, v][col]) for v in ("naive", "blocked") if (n, v) in e2rows}
+        same = len(refs) == 2 and abs(refs["naive"] / refs["blocked"] - 1) < 0.02
+        for v, y in refs.items():        # E2 values at the same N, for reference
+            ax.axhline(y, color=VARIANT[v][0], lw=1.0, ls=(0, (3, 2)), zorder=2)
+            if same and v == "naive":
+                continue
+            ax.annotate("naive = blocked" if same else v, (bs[-1], y), xytext=(0, 3),
+                        textcoords="offset points", fontsize=6, color=INK, ha="right")
+        log2_xticks(ax, bs)
+        if col == "seconds":
+            ax.set_ylim(0, None)
+        else:
+            ax.set_yscale("log")
+        for name, b in fits.items():
+            vline(ax, b, name, y=0.04, ha="right" if b < 100 else "left")
+        style(ax, "tile size Br = Bc", ylabel, title)
+    save(fig, "fig_e3")
+
+
+def e4():
+    rows = read("e4")
+    ns = sorted({int(r["N"]) for r in rows})
+    fig, ax = plt.subplots(figsize=(3.4, 2.5))
+    for v, (color, marker) in VARIANT.items():
+        sel = [r for r in rows if r["variant"] == v]
+        xs = [int(r["N"]) for r in sel]
+        ax.plot(xs, [int(r["peak_kib"]) / 1024 for r in sel], color=color, lw=2,
+                marker=marker, ms=5, mec="white", mew=1.0, zorder=3, label=v)
+        ax.plot(xs, [int(r["predicted_kib"]) / 1024 for r in sel], color=color, lw=0.9,
+                ls=(0, (3, 2)), zorder=2)
+    ax.plot([], [], color=INK2, lw=0.9, ls=(0, (3, 2)), label="arrays only (predicted)")
+    log2_xticks(ax, ns)
+    ax.set_yscale("log")
+    style(ax, "sequence length N", "peak resident memory (MiB)", "E4: memory footprint")
+    ax.legend(frameon=False, fontsize=6.5, loc="upper left")
+    save(fig, "fig_e4")
+
+
+def e6():
+    rows = read("e6")
+    ns = sorted({int(r["N"]) for r in rows})
+    t = {(int(r["N"]), r["variant"]): float(r["seconds_per_call"]) for r in rows}
+    fig, axes = plt.subplots(1, 2, figsize=(5.2, 2.4))
+    for r in rows:
+        r["us"] = float(r["seconds_per_call"]) * 1e6
+    variant_lines(axes[0], rows, "N", "us")
+    axes[0].set_yscale("log")
+    log2_xticks(axes[0], ns)
+    style(axes[0], "sequence length N", "time per call (µs)", "(a) time per call")
+    axes[0].legend(frameon=False, fontsize=6.5, loc="upper left")
+    ax = axes[1]
+    ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
+    for v in ("flash", "blocked"):
+        color, marker = VARIANT[v]
+        ys = [t[n, "naive"] / t[n, v] for n in ns]
+        ax.plot(ns, ys, color=color, lw=2, marker=marker, ms=5, mec="white", mew=1.0,
+                zorder=3, label=v)
+    log2_xticks(ax, ns)
+    ax.set_ylim(0.8, 1.2)        # fair range: a few % should look like a few %
+    ax.legend(frameon=False, fontsize=6.5, loc="upper left")
+    style(ax, "sequence length N", "speedup over naive (×)", "(b) speedup over naive")
+    save(fig, "fig_e6")
 MACHINE = {"cvigdesktop1": "i7-9700K, 8 cores", "aalok": "i9-10900X, 10 cores"}
 
 
@@ -176,4 +339,12 @@ def e7():
 
 
 if __name__ == "__main__":
-    {"e5": e5, "e7": e7}[sys.argv[1] if len(sys.argv) > 1 else "e7"]()
+    figs = {"e2": e2, "e3": e3, "e4": e4, "e5": e5, "e6": e6, "e7": e7}
+    which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if which == "all":
+        for name, fn in figs.items():
+            if name == "e7" and not list(RESULTS.glob("e7_*.csv")):
+                continue
+            fn()
+    else:
+        figs[which]()

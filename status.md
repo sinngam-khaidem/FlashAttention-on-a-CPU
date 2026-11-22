@@ -3,7 +3,7 @@
 Last updated: 2026-11-22
 
 ## Current phase
-Phase 3 done (simulator, E5: slopes match the paper). Next: Phase 4 (E2, E3, E4, E6 benchmarks + plots).
+Phase 4 done (`make bench` reruns E2 to E6 and redraws every figure). Next: Phase 5 (report + talk).
 
 ## Progress
 
@@ -13,7 +13,7 @@ Phase 3 done (simulator, E5: slopes match the paper). Next: Phase 4 (E2, E3, E4,
 | 1 | Harness + naive (Makefile, common.h, main.c, naive.c) | done |
 | 2 | Blocked + flash, E1 correctness, E7 fast build | done |
 | 3 | Simulator, E5 | done |
-| 4 | Benchmarks E2, E3, E4, E6 + plots | started: E5 and E7 parts of run.py / plot.py done |
+| 4 | Benchmarks E2, E3, E4, E6 + plots | done (E7 on Arka's machine still optional) |
 | 5 | Report + talk | not started |
 
 ## Done
@@ -45,10 +45,12 @@ Phase 3 done (simulator, E5: slopes match the paper). Next: Phase 4 (E2, E3, E4,
 - 2026-11-22: Put the project under git (branch `main`, first commit). `.gitignore` leaves out `.venv/`, Python caches and the built binaries (`attn`, `attn_fast`, `tests/stream`). Not pushed yet: no GitHub remote (SSH key not added to GitHub, `gh` not installed).
 - 2026-11-22: Phase 3 done. Wrote `sim/memsim.py`: fast memory of M floats, every load/store counted, `FastMemoryFull` raised if the buffers held at once exceed M. The algorithms never see the slow arrays directly, so nothing can be used without being counted. naive (no reuse across rows), blocked (B x B tiles, B = largest with 2Bd + B^2 <= M) and flash (Q blocks outside, K/V blocks inside, like flash.c) on top of it. 21 new tests (53 total pass): correct vs NumPy and peak <= M for 5 sizes x 3 algorithms, oversized tiles raise, traffic equals the hand derived formula exactly, simulator flash gives the same O as the C flash on the same Q, K, V, and small sweeps give the paper's slopes.
 - 2026-11-22: E5 run (`bench/run.py e5`, about 70 s; `bench/plot.py e5` makes `results/fig_e5.{pdf,png}`). Slopes match the paper (table in Results). Two edge effects, both explained by the theory: at small sizes the linear 2Nd term and the rounding in ceil(N/Br) lower the slope, and when d^2 reaches M (d = 256, M = 65536) flash moves as much as blocked, because the paper's bounds assume M much larger than d^2.
+- 2026-11-22: Phase 4 done. `main.c` got `--repeat R` (average time per call over R calls, for E6 where one call takes microseconds). `bench/run.py` got e2, e3, e4, e6 and `all`: every run pinned to core 2 with taskset, median of 5, correctness check first, quiet check before each group (now waits up to about 30 s for a short spike to pass, since one spike from my own editing stopped the first attempt at E3). perf output is parsed per event, and the run stops if a counter is missing or multiplexed (perf drops the `:u` from some event names in its output, which first hid two counters). `bench/plot.py` draws fig_e2, fig_e3, fig_e4, fig_e6 with the same color and marker per variant in every figure. New `make bench` target. Ran `make bench` end to end on a quiet machine (about 6 min).
+- 2026-11-22: Repeatability (two full runs): runtimes agree within 0.3%, L1 misses identical. Flash's L3 misses are small and noisy (N = 4096: 1.95e5 in one run, 2.2e4 in the other), because at that size other programs' L3 use is a big share; naive and blocked are steady (millions). Flash's inner loop assembly was already checked during the JCC investigation (same P x V instructions as naive).
 
 ## Blockers / needs the user
 - (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).
-- CPU governor is `powersave`. For timing runs, `performance` would reduce noise (optional, needs sudo).
+- CPU governor is `powersave` (intel_pstate still boosts; repeat runs agreed within 0.3%, so not needed). For timing runs, `performance` would reduce noise (optional, needs sudo).
 - E7 on Arka's machine needs a quiet slot (he was using his desktop on 2026-11-22). Command there: `cd ~/sinngam_workspace/flash-attention-reimpl && python3 bench/run.py e7 --threads 1,2,4,8,10,20`, then copy `results/e7_aalok.csv` back.
 - Arka's machine still has the bandwidth limiting group set up (`/sys/fs/resctrl/flashexp`, cap 32000 MB/s, no processes in it). Harmless, but when we are done Arka should undo it: `sudo rmdir /sys/fs/resctrl/flashexp && sudo umount /sys/fs/resctrl`.
 - Git push needs a remote: create an empty repo on GitHub and add `~/.ssh/id_ed25519.pub` to GitHub (Settings, SSH keys), then `git remote add origin <url> && git push -u origin main`.
@@ -125,6 +127,22 @@ Phase 3 done (simulator, E5: slopes match the paper). Next: Phase 4 (E2, E3, E4,
   | M (8K to 256K) | 0.00 / 0.00 | -0.13 / -0.06 | -1.12 / -0.93 | 0 / -1 |
 
   At N = 8192, d = 64, M = L2: naive 8.86e9 floats, blocked 3.14e8, flash 3.04e7 (10x less than blocked, 290x less than naive). Flash's count is exactly 2Nd + 2Nd ceil(N/Br). Blocked's d slope rises at large d because its matrix product traffic (about 2N^2 d / B with B near sqrt(M)) stops being small once d^2 approaches M; the paper's Theta(Nd + N^2) assumes it is small. At d = 256 (d^2 = M) flash and blocked move about the same (6.2e8 vs 6.0e8).
+- Hypotheses (proposal) after Phase 4: E1 confirmed. E2 split: misses confirmed, runtime refuted at `-O2`. E3 split: misses line up with L1 and L2, runtime barely moves. E4 confirmed. E5 confirmed. E6 confirmed. (E7, our addition: flash wins once arithmetic is fast.)
+- E2 (`results/e2.csv`, `fig_e2`), `attn -O2`, core 2, median of 5. Time per score element is flat at about 66 ns for every variant and N; flash is only 1.7 to 1.9% faster. L1 misses: naive 15.2x more than flash at every N (blocking alone fixes this; blocked about equals flash). Lines from DRAM (`longest_lat_cache.miss`): all small while the N x N matrix fits in the 12 MiB L3 (N <= 1024), then naive and blocked jump about 30x at N = 2048 (16 MiB). At N = 8192: naive 1.33e7, blocked 1.55e7, flash 3.4e5 (40x and 46x fewer). Reading: flash removes nearly all DRAM traffic, but at `-O2` on one core arithmetic is the bottleneck, so runtime does not change.
+- E3 (`fig_e3`), flash, N = 4096, Br = Bc = 8 to 256:
+
+  | tile | working set | runtime | L1 misses | L2 misses |
+  |---|---|---|---|---|
+  | 8 | 8 KiB | 1.148 s | 1.69e7 | 2.24e7 |
+  | 16 | 17 KiB | 1.111 s | 8.65e6 | 1.13e7 |
+  | 32 | 36 KiB | 1.095 s | 9.02e6 | 5.89e6 |
+  | 64 | 80 KiB | 1.085 s | 6.51e6 | 3.04e6 |
+  | 128 | 193 KiB | 1.084 s | 5.10e7 | 3.36e6 |
+  | 256 | 514 KiB | 1.079 s | 1.37e8 | 9.29e6 (4.6e6 in the first run) |
+
+  Reading: L1 misses are lowest up to tile 64 and jump 8x at 128: that is where the K and V blocks alone (2 x Bc x 64 x 4 bytes = 64 KiB) no longer fit in the 32 KiB L1, and they are what every Q row in the block rereads. L2 misses fall as tiles grow (K and V are reread once per Q block, so fewer Q blocks = less traffic, as in the simulator) and rise again at 256, where the whole working set (514 KiB) outgrows the 256 KiB L2. Best for misses: 64. Runtime only moves 6% (bigger tiles = less loop overhead), again because arithmetic dominates.
+- E4 (`fig_e4`): peak resident memory at N = 8192: naive 265.6 MiB, blocked 265.6 MiB, flash 9.7 MiB (27x less). Predicted from the arrays: 264 MiB and 8 MiB; the remaining about 1.7 MiB is the program and libc. Naive and blocked grow as N^2, flash as N.
+- E6 (`fig_e6`), N = 16 to 256, time per call with warm caches (`--repeat`): flash is 1 to 4% slower than naive, blocked 1% slower. Everything fits in L1/L2 there, so tiling only adds loop overhead (worst at N = 16, where one 32 x 32 tile is bigger than the problem).
 - Time for the math vs time to move naive's data (N = 4096, about 215 MB of DRAM traffic, 4.3 GFLOP):
 
   | Setup | math (measured) | data at measured bandwidth | flash speedup |
@@ -138,5 +156,5 @@ Phase 3 done (simulator, E5: slopes match the paper). Next: Phase 4 (E2, E3, E4,
 - First naive timings (single runs, core 2, not yet the official median of 5): N=512 0.018 s, 1024 0.072 s, 2048 0.279 s, 4096 1.12 s. Roughly 4x per doubling of N, as expected for N^2 work.
 
 ## Next steps
-1. Phase 4: rest of `bench/run.py` (E2 N sweep, E3 tile sweep, E4 peak memory, E6 small N) with perf, `taskset -c 2`, median of 5, quiet machine; handle perf counting the setup for small N (E6). Plots in `bench/plot.py` with the same variant colors as E5.
+1. Phase 5: report (setup, method, one section per experiment E1 to E7, honest limits: prefetcher, scalar `-O2` code, small N, noisy small L3 counts) and slides following the proposal's presentation plan.
 2. Optional: E7 on Arka's machine in a quiet slot; push to GitHub once a remote exists.

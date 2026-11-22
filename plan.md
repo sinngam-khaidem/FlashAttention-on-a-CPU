@@ -31,7 +31,7 @@ tests/
   stream.c            perf sanity check (already there)
   test_all.py         pytest: C naive vs NumPy, all variants vs naive (E1), simulator tests
 bench/
-  run.py              runs E2, E3, E4, E6 (perf + taskset + median of 5) and E5, writes results/*.csv
+  run.py              runs E2 to E7 (perf + taskset + median of 5; E5 = simulator), writes results/*.csv
   plot.py             makes every figure from results/*.csv
 results/              generated CSVs and plots
 report/               report + figures
@@ -66,13 +66,13 @@ A phase is done only when its check passes.
 **Phase 3 (done).** One file. Fast memory has capacity M floats; every `load`/`store` is counted; going over M raises an error. Flash picks tiles like the paper but with Br and Bc swapped, because our loop order (Q blocks outside, as in flash.c) is the paper's swapped: Bc = min(d, M / 4d), Br = the rest of fast memory. Sweep N, d, M one at a time and fit log-log slopes (`bench/run.py e5`, `bench/plot.py e5`).
 Expected: flash traffic slope 2 in N, 2 in d, -1 in M. Standard: about 2 in N for large N, flat in M. Got: flash 1.93, 2.1, -1.1; standard 1.99, about 0, about 0 (see status.md).
 
-**Phase 4.** Every measurement: pinned with `taskset -c 2`, 5 runs, median.
+**Phase 4 (done).** `make bench` = `bench/run.py all` + `bench/plot.py all`. Every measurement: pinned with `taskset -c 2`, 5 runs, median.
 - perf events (tested): `cycles, instructions, L1-dcache-load-misses, l2_rqsts.miss, l2_rqsts.demand_data_rd_miss, LLC-load-misses, longest_lat_cache.miss`, all with `:u`.
 - Peak memory: `/usr/bin/time -v`.
-- E2: N = 256 to 8192. E3: Br = Bc in {8, 16, 32, 64, 128, 256} at fixed large N. E4: peak memory vs N. E6: N = 16 to 256.
+- E2: N = 256 to 8192. E3: Br = Bc in {8, 16, 32, 64, 128, 256} at N = 4096. E4: peak memory vs N. E6: N = 16 to 256, time per call with `attn --repeat R` (one call is microseconds).
 - E7: `attn_fast`, grid of threads (1, 2, 4, 8; up to 20 on Arka's machine) x head dimension d (16, 32, 64, 128) at N = 8192, one thread per physical core (OMP_PLACES=cores, OMP_PROC_BIND=spread). Report flash vs blocked (the fusion gain) and flash vs naive. `bench/run.py e7` and `bench/plot.py e7` (done). Optional extras: DRAM traffic per run from MBA/MBM counters on Arka's machine.
 - Flash working set per step (floats): `Br*d + 2*Bc*d + Br*d + Br*Bc + 2*Br`. Used to mark L1 and L2 limits on the E3 plot (table in environment.md 1.4).
-- Look at the flash inner loop assembly once (`objdump -d`) to confirm nothing odd.
+- Look at the flash inner loop assembly once (`objdump -d`) to confirm nothing odd (done during the JCC investigation).
 
 **Phase 5.** Report: setup, method, one section per experiment, honest limits (prefetcher, scalar code, small N). Slides follow the proposal's presentation plan.
 

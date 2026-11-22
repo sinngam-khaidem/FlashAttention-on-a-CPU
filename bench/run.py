@@ -1,8 +1,16 @@
-"""Benchmark runner. One file for all experiments (E5, E7 so far; Phase 4 adds the rest).
+"""Benchmark runner. One file for all experiments.
 
+  .venv/bin/python bench/run.py all      E2, E3, E4, E5, E6 (what `make bench` runs)
+  .venv/bin/python bench/run.py e2 | e3 | e4 | e6 [--reps 5] [--force]
   .venv/bin/python bench/run.py e5
   .venv/bin/python bench/run.py e7 [--n 8192] [--threads 1,2,4,8] [--ds 16,32,64,128]
                                    [--reps 5] [--force]
+
+E2 to E6 use `attn` (the proposal's -O2 build), pinned to core 2 with taskset.
+E2: N = 256 to 8192, all variants: runtime + perf counters. results/e2.csv
+E3: flash, Br = Bc = 8 to 256 at N = 4096: runtime + perf counters. results/e3.csv
+E4: N = 256 to 8192, all variants: peak resident memory (/usr/bin/time -v). results/e4.csv
+E6: N = 16 to 256, all variants: time per call (--repeat, warm caches). results/e6.csv
 
 E5: the memory simulator (sim/memsim.py). Sweeps N, d and M one at a time, counts the
 floats each algorithm moves between slow and fast memory, fits log-log slopes.
@@ -27,7 +35,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "sim"))
 RESULTS = ROOT / "results"
+ATTN = ROOT / "attn"
 ATTN_FAST = ROOT / "attn_fast"
+CORE = "2"                     # pin every E2 to E6 run to this core (taskset)
+# perf events (tested, see environment.md 2.2): 7 counters, no multiplexing. :u = only
+# count user code, not the kernel.
+EVENTS = {
+    "cycles": "cycles:u",
+    "instructions": "instructions:u",
+    "l1_misses": "L1-dcache-load-misses:u",          # = l1d.replacement: lines into L1
+    "l2_misses": "l2_rqsts.miss:u",                  # all L2 misses, prefetches too
+    "l2_demand_misses": "l2_rqsts.demand_data_rd_miss:u",
+    "llc_load_misses": "LLC-load-misses:u",          # demand loads that missed L3
+    "l3_misses": "longest_lat_cache.miss:u",         # every line from DRAM, prefetches too
+}
 TILE = 32
 VARIANTS = {"naive": [], "blocked": [TILE], "flash": [TILE, TILE]}
 TOL = 1e-5
@@ -64,8 +85,13 @@ def busy_cores(window=1.0):
     return (1 - (i1 - i0) / max(t1 - t0, 1)) * os.cpu_count()
 
 
-def check_quiet(force, limit=0.5):
-    busy = busy_cores()
+def check_quiet(force, limit=0.5, tries=10):
+    """Wait (up to about 30 s) for a short spike from another program to pass."""
+    for _ in range(tries):
+        busy = busy_cores()
+        if busy <= limit:
+            return busy
+        time.sleep(2)
     if busy > limit:
         msg = f"other programs are using {busy:.2f} cores (> {limit}): results would be noisy"
         if not force:
@@ -79,6 +105,143 @@ def run(binary, args, env):
     out = subprocess.run([str(binary), *map(str, args)], check=True, capture_output=True,
                          text=True, env=env).stdout
     return out.strip().split(",")
+
+
+def perf_run(args):
+    """One pinned run of ./attn under perf stat: {seconds, cycles, ...}."""
+    cmd = ["taskset", "-c", CORE, "perf", "stat", "-x,", "-e", ",".join(EVENTS.values()),
+           "--", str(ATTN), *map(str, args)]
+    p = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    out = {"seconds": float(p.stdout.strip().split(",")[5])}
+    # match on the name without ":u": perf drops it for some events in its output
+    names = {v.split(":")[0]: k for k, v in EVENTS.items()}
+    for line in p.stderr.splitlines():
+        f = line.split(",")
+        if len(f) > 4 and f[2].split(":")[0] in names:
+            if not f[0].replace(".", "").isdigit():
+                sys.exit(f"perf could not count {f[2]}: {line}")
+            if float(f[4] or 100) < 99.0:     # % of time the counter was running
+                sys.exit(f"perf multiplexed {f[2]} ({f[4]}%): counts would be estimates")
+            out[names[f[2].split(":")[0]]] = int(float(f[0]))
+    if len(out) != len(EVENTS) + 1:
+        sys.exit(f"missing perf counters: {sorted(set(EVENTS) - set(out))}")
+    return out
+
+
+def median_runs(args, reps, fn=perf_run):
+    """Median of each measured quantity over reps runs."""
+    runs = [fn(args) for _ in range(reps)]
+    return {k: statistics.median(r[k] for r in runs) for k in runs[0]}
+
+
+def check_correct(cases):
+    """Correctness before any number counts: --check every (variant, N, tiles)."""
+    for v, n, tiles in cases:
+        err = float(run(ATTN, [v, n, *tiles, "--check"], None)[6])
+        if err >= TOL:
+            sys.exit(f"correctness FAILED: {v} N={n} {tiles} error {err:.2e}; nothing measured")
+
+
+def write_csv(name, rows):
+    RESULTS.mkdir(exist_ok=True)
+    path = RESULTS / name
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    print("wrote", path)
+
+
+def flash_working_set_bytes(br, bc, d=64):
+    """Q block + K and V blocks + O block + score tile + m, l (floats x 4 bytes)."""
+    return 4 * (br * d + 2 * bc * d + br * d + br * bc + 2 * br)
+
+
+def build():
+    subprocess.run(["make", "-s", "attn"], cwd=ROOT, check=True)
+
+
+E2_NS = [256, 512, 1024, 2048, 4096, 8192]
+
+
+def e2(a):
+    build()
+    check_correct([(v, n, t) for n in (256, 1000) for v, t in VARIANTS.items()])
+    rows = []
+    for n in E2_NS:
+        busy = check_quiet(a.force)
+        for v, tiles in VARIANTS.items():
+            m = median_runs([v, n, *tiles], a.reps)
+            rows.append({"N": n, "variant": v, **m, "reps": a.reps, "busy_cores": f"{busy:.2f}"})
+            print(f"E2 N={n:5d} {v:8s} {m['seconds']:.4f} s  L1 miss {m['l1_misses']:.3g}  "
+                  f"L3 miss {m['l3_misses']:.3g}")
+    write_csv("e2.csv", rows)
+
+
+E3_TILES = [8, 16, 32, 64, 128, 256]
+
+
+def e3(a, n=4096):
+    build()
+    check_correct([("flash", 1000, (b, b)) for b in E3_TILES])
+    rows = []
+    for b in E3_TILES:
+        busy = check_quiet(a.force)
+        m = median_runs(["flash", n, b, b], a.reps)
+        rows.append({"N": n, "Br": b, "Bc": b, "working_set_bytes": flash_working_set_bytes(b, b),
+                     **m, "reps": a.reps, "busy_cores": f"{busy:.2f}"})
+        print(f"E3 B={b:3d} ws={flash_working_set_bytes(b, b) / 1024:6.1f} KiB "
+              f"{m['seconds']:.4f} s  L1 miss {m['l1_misses']:.3g}  L2 miss {m['l2_misses']:.3g}")
+    write_csv("e3.csv", rows)
+
+
+def peak_rss(args):
+    """Peak resident memory in KiB, from GNU time (taskset execs into attn, so the
+    number is attn's own)."""
+    cmd = ["/usr/bin/time", "-v", "taskset", "-c", CORE, str(ATTN), *map(str, args)]
+    p = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    for line in p.stderr.splitlines():
+        if "Maximum resident set size" in line:
+            return {"peak_kib": int(line.split(":")[1])}
+    sys.exit("no 'Maximum resident set size' in /usr/bin/time output")
+
+
+def e4(a):
+    build()
+    rows = []
+    for n in E2_NS:
+        for v, tiles in VARIANTS.items():
+            m = median_runs([v, n, *tiles], a.reps, fn=peak_rss)
+            arrays = 4 * 4 * n * 64                       # Q, K, V, O
+            extra = 4 * n * n if v != "flash" else 0       # the N x N matrix
+            rows.append({"N": n, "variant": v, "peak_kib": m["peak_kib"],
+                         "predicted_kib": (arrays + extra) // 1024, "reps": a.reps})
+            print(f"E4 N={n:5d} {v:8s} peak {m['peak_kib'] / 1024:8.1f} MiB  "
+                  f"(arrays + N x N: {(arrays + extra) / 2**20:.1f} MiB)")
+    write_csv("e4.csv", rows)
+
+
+E6_NS = [16, 32, 64, 128, 256]
+
+
+def timed_run(args):
+    """One pinned run, attn's own timer only (no perf: E6 measures runtime)."""
+    return {"seconds": float(run("taskset", ["-c", CORE, ATTN, *args], None)[5])}
+
+
+def e6(a):
+    build()
+    check_correct([(v, n, t) for n in E6_NS for v, t in VARIANTS.items()])
+    rows = []
+    for n in E6_NS:
+        repeat = max(1, 2**27 // (n * n * 64))    # about 0.1 s of work per run
+        busy = check_quiet(a.force)
+        for v, tiles in VARIANTS.items():
+            m = median_runs([v, n, *tiles, "--repeat", repeat], a.reps, fn=timed_run)
+            rows.append({"N": n, "variant": v, "seconds_per_call": f"{m['seconds']:.9f}",
+                         "repeat": repeat, "reps": a.reps, "busy_cores": f"{busy:.2f}"})
+            print(f"E6 N={n:4d} {v:8s} {m['seconds'] * 1e6:9.2f} us per call")
+    write_csv("e6.csv", rows)
 
 
 # E5 sweeps: one thing varies, the others stay at the base point.
@@ -195,6 +358,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="exp", required=True)
+    for name, text in (("all", "E2, E3, E4, E5, E6"), ("e2", "scaling with N"),
+                       ("e3", "flash tile size sweep"), ("e4", "peak memory"),
+                       ("e6", "small N")):
+        q = sub.add_parser(name, help=text)
+        q.add_argument("--reps", type=int, default=5)
+        q.add_argument("--force", action="store_true", help="run even if the machine is busy")
     sub.add_parser("e5", help="memory simulator: traffic vs N, d, M")
     p7 = sub.add_parser("e7", help="fast build: threads x head dimension")
     p7.add_argument("--n", type=int, default=8192)
@@ -203,7 +372,12 @@ def main():
     p7.add_argument("--reps", type=int, default=5)
     p7.add_argument("--force", action="store_true", help="run even if the machine is busy")
     a = p.parse_args()
-    {"e5": e5, "e7": e7}[a.exp](a)
+    exps = {"e2": e2, "e3": e3, "e4": e4, "e5": e5, "e6": e6, "e7": e7}
+    if a.exp == "all":
+        for name in ("e2", "e3", "e4", "e5", "e6"):
+            exps[name](a)
+    else:
+        exps[a.exp](a)
 
 
 if __name__ == "__main__":

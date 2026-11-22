@@ -24,7 +24,12 @@ attn_fast: src/*.c src/common.h
 test: attn attn_fast
 	$(PY) -m pytest -q tests
 
+# Reruns E2 to E6 and regenerates every figure (needs a quiet machine and perf).
+bench: attn
+	$(PY) bench/run.py all
+	$(PY) bench/plot.py all
+
 clean:
 	rm -f attn attn_fast
 
-.PHONY: all test clean
+.PHONY: all test bench clean
