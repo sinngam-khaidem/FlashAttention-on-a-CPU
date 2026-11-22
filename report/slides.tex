@@ -116,7 +116,7 @@
 \end{frame}
 
 \begin{frame}{Standard Attention Is Memory-Bound}
-  \centering\vspace*{1.5mm}
+  \centering\vspace*{0.8mm}
   \begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.6mm]},
       arr/.style={draw=notehead, fill=white, minimum height=5.5mm, minimum width=7mm, inner sep=1.5pt},
       big/.style={draw=imphead, fill=white, minimum height=5.5mm, minimum width=11mm, inner sep=1.5pt},
@@ -146,7 +146,7 @@
     \draw[rd] (p.south east) -- node[lab] {$N^2$} (c3.north west);
     \draw[rd] (v.south) -- node[lab] {$Nd$} (c3.north);
     \draw[wr] (c3.north east) -- node[lab] {$Nd$} (o.south);
-  \end{tikzpicture}\\[1mm]
+  \end{tikzpicture}\\
   {\scriptsize\color{notehead}$\boldsymbol{\downarrow}$ read: slow $\to$ fast}\qquad
   {\scriptsize\color{imphead}$\boldsymbol{\uparrow}$ write: fast $\to$ slow}\qquad
   {\scriptsize\color{gray} labels: floats moved}
