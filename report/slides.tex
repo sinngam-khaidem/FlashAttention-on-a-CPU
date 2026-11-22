@@ -6,6 +6,7 @@
 \usepackage{booktabs}
 \usepackage{algpseudocode}
 \usepackage[most]{tcolorbox}
+\usetikzlibrary{arrows.meta,positioning}
 \graphicspath{{../results/}{figures/}}
 
 % ---- colours taken from the template ----
@@ -50,13 +51,13 @@
 
 \begin{frame}{Outline}
   \vspace{2mm}
-  \begin{enumerate}\setlength{\itemsep}{5pt}
+  \begin{enumerate}\setlength{\itemsep}{4pt}
     \item Problem: attention moves an $N\times N$ matrix through memory
-    \item Idea: Flash Attention (tiling + online softmax)
+    \item Why that is slow: the memory hierarchy and standard attention
+    \item Idea: split the softmax, so the $N\times N$ matrix is never stored
     \item What we built: naive and Flash attention in C, plus a memory simulator
     \item Main result: speedup over naive attention on two CPUs
-    \item Why: cache sizes, memory traffic, arithmetic speed, theory
-    \item Summary and limitations
+    \item Why it works: cache sizes, memory traffic, arithmetic speed, theory
   \end{enumerate}
 \end{frame}
 
@@ -66,7 +67,7 @@
       \begin{important}{Attention is quadratic}
         Given $\mathbf{Q},\mathbf{K},\mathbf{V}\in\mathbb{R}^{N\times d}$:
         \[\mathbf{S}=\mathbf{Q}\mathbf{K}^\top/\sqrt{d},\quad \mathbf{P}=\mathrm{softmax}(\mathbf{S}),\quad \mathbf{O}=\mathbf{P}\mathbf{V}\]
-        $\mathbf{S},\mathbf{P}\in\mathbb{R}^{N\times N}$ are written to memory and read back.
+        $\mathbf{S},\mathbf{P}\in\mathbb{R}^{N\times N}$; softmax is applied row by row.
       \end{important}
       \begin{keypoints}{Sizes}
         \begin{itemize}
@@ -90,53 +91,149 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Flash Attention: Never Store $N\times N$}
-  \begin{columns}[T]
-    \begin{column}{0.46\textwidth}
-      \begin{keypoints}{Tiling}
-        \begin{itemize}
-          \item Split $\mathbf{Q}$ into blocks of $B_r$ rows, $\mathbf{K},\mathbf{V}$ into blocks of $B_c$ rows
-          \item Each $\mathbf{K},\mathbf{V}$ block passes through fast memory once per $\mathbf{Q}$ block
-          \item The $N\times N$ matrix is never written
-        \end{itemize}
-      \end{keypoints}
-      \begin{notebox}{IO bounds (Dao et al.\ 2022)}
-        Standard: $\Theta(Nd+N^2)$\\
-        Flash: $\Theta(N^2d^2/M)$, \ $M$ = fast memory size
-      \end{notebox}
-    \end{column}
-    \begin{column}{0.5\textwidth}
-      \begin{important}{Online softmax keeps it exact}
-        Per row keep a running max $m$, sum $\ell$ and output $o$. For each new block:
-        \[\begin{aligned}
-          m' &= \max(m,\ \max_j s_j)\\
-          \ell' &= e^{m-m'}\ell + \textstyle\sum_j e^{s_j-m'}\\
-          o' &= e^{m-m'}o + \textstyle\sum_j e^{s_j-m'}v_j
-        \end{aligned}\]
-        At the end, $o/\ell$ is the exact output.
-      \end{important}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-\begin{frame}{A CPU as a Stand-in for a GPU}
+\begin{frame}{The Memory Hierarchy: a CPU as a Stand-in for a GPU}
   \begin{columns}[c]
     \begin{column}{0.58\textwidth}
       \includegraphics[width=\linewidth]{fig_cache_hierarchy.pdf}
     \end{column}
     \begin{column}{0.4\textwidth}
+      \begin{important}{Fast memory is tiny}
+        L1 32 KiB and L2 256 KiB per core, L3 12 MiB, against 46 GiB of DRAM.
+      \end{important}
       \begin{keypoints}{Analogy}
         \begin{itemize}
-          \item L1, L2 (private) $\approx$ GPU SRAM
-          \item DRAM $\approx$ GPU HBM
+          \item L1, L2 $\approx$ GPU SRAM; DRAM $\approx$ GPU HBM
         \end{itemize}
       \end{keypoints}
       \begin{notebox}{Differences}
         \begin{itemize}
           \item Hardware decides what stays in cache
           \item Prefetchers hide waiting, not traffic
-          \item L3 is shared by all cores
         \end{itemize}
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Standard Attention Is Memory-Bound}
+  \centering
+  \begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
+      mat/.style={draw=notehead, fill=notebody, minimum width=11mm, minimum height=7mm},
+      big/.style={draw=imphead, fill=impbody, minimum width=15mm, minimum height=12mm},
+      op/.style={font=\scriptsize\itshape, text=gray}]
+    \node[mat] (qk) {$\mathbf{Q},\mathbf{K}$};
+    \node[big, right=19mm of qk] (s) {$\mathbf{S}$};
+    \node[big, right=19mm of s] (p) {$\mathbf{P}$};
+    \node[mat, right=19mm of p] (o) {$\mathbf{O}$};
+    \draw[->] (qk) -- node[op, above] {1. $\mathbf{QK}^\top$} (s);
+    \draw[->] (s) -- node[op, above] {2. softmax} (p);
+    \draw[->] (p) -- node[op, above] {3. $\times\,\mathbf{V}$} (o);
+    \node[below=1mm of s, font=\scriptsize, text=imphead] {$N\times N$, in DRAM};
+    \node[below=1mm of p, font=\scriptsize, text=imphead] {$N\times N$, in DRAM};
+    \node[below=1mm of qk, font=\scriptsize, text=notehead] {$N\times d$};
+    \node[below=1mm of o, font=\scriptsize, text=notehead] {$N\times d$};
+  \end{tikzpicture}
+  \begin{important}{Every step goes through slow memory}
+    Step 1 writes $\mathbf{S}$, step 2 reads it and writes $\mathbf{P}$, step 3 reads $\mathbf{P}$:
+    $\Theta(Nd + N^2)$ memory traffic and $\Theta(N^2)$ extra memory.
+  \end{important}
+  \begin{notebox}{On our CPU}
+    At $N = 8$K, $\mathbf{S}$ is 256 MiB, 20$\times$ the L3, so each pass streams it from DRAM.
+    Our naive C code does exactly these three steps.
+  \end{notebox}
+\end{frame}
+
+\begin{frame}{The Obstacle: Softmax Needs the Whole Row}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{important}{Why not fuse the three steps?}
+        Working on blocks, $\mathbf{S}$ would never be stored. But row $i$ of the softmax is
+        \[P_{ij} = \frac{e^{S_{ij}-m_i}}{\ell_i}\]
+        \[m_i=\max_j S_{ij},\qquad \ell_i=\textstyle\sum_j e^{S_{ij}-m_i}\]
+        Both $m_i$ and $\ell_i$ need \emph{all} $N$ scores of the row first.
+      \end{important}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{keypoints}{The fix: online softmax}
+        \begin{itemize}
+          \item Process the row block by block
+          \item Keep only a running max $m$ and a running sum $\ell$
+          \item When the max grows, rescale what you already have
+        \end{itemize}
+      \end{keypoints}
+      \begin{notebox}{Exact}
+        Same result as the full softmax, not an approximation (Milakov and Gimelshein, 2018).
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Splitting the Softmax}
+  For a row split into two blocks $x = [\,x^{(1)}\ x^{(2)}\,]$, each with its own max $m^{(k)}$, sum $\ell^{(k)}$ and partial output $o^{(k)}=\sum_j e^{x_j-m^{(k)}}v_j$:
+  \[\begin{aligned}
+    m &= \max\!\big(m^{(1)}, m^{(2)}\big)\\
+    \ell &= e^{m^{(1)}-m}\,\ell^{(1)} + e^{m^{(2)}-m}\,\ell^{(2)}\\
+    o &= e^{m^{(1)}-m}\,o^{(1)} + e^{m^{(2)}-m}\,o^{(2)}
+  \end{aligned}\qquad\Longrightarrow\qquad \text{output} = o/\ell\]
+  \begin{important}{The trick}
+    $e^{m_{\text{old}}-m_{\text{new}}}$ converts totals computed against the old max to the new max
+    (it is 1 if the max did not change). Repeat block after block, keeping only $(m, \ell, o)$ per row.
+  \end{important}
+\end{frame}
+
+\begin{frame}{Worked Example}
+  $x = [\,1.0,\ 3.0,\ 0.5\ \mid\ 2.0,\ 4.0,\ 2.5\,]$, seen in two blocks:
+  \begin{center}\small
+    \begin{tabular}{lccl}
+      \toprule & block 1 & block 2 & merged \\ \midrule
+      max $m$ & 3.0 & 4.0 & $\max(3.0,\,4.0) = 4.0$ \\
+      sum $\ell$ & 1.2174 & 1.3585 & $e^{3.0-4.0}\cdot 1.2174 + e^{0}\cdot 1.3585 = \hl{1.8063}$ \\ \bottomrule
+    \end{tabular}
+  \end{center}
+  \begin{keypoints}{Check}
+    \begin{itemize}
+      \item Directly over the whole row: $m = 4.0$, $\ell = \sum_i e^{x_i-4} = 1.8063$ \checkmark
+      \item Softmax $= [\,0.028,\ 0.204,\ 0.017,\ 0.075,\ 0.554,\ 0.124\,]$
+      \item Works for any number of blocks: update $(m, \ell)$ after each one
+    \end{itemize}
+  \end{keypoints}
+\end{frame}
+
+\begin{frame}{Putting It Together: Tiles and Online Softmax}
+  \begin{columns}[c]
+    \begin{column}{0.45\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.42, font=\scriptsize]
+        % K^T on top, Q on the left, S grid in the middle
+        \draw[notehead] (0,6.5) rectangle (6,7.3);
+        \fill[notebar] (2,6.5) rectangle (3,7.3);
+        \node[right] at (6.1,6.9) {$\mathbf{K}^\top$};
+        \node at (2.5,7.75) {$\mathbf{K}_j^\top$};
+        \draw[notehead] (-1.3,0) rectangle (-0.5,6);
+        \fill[impbar] (-1.3,3) rectangle (-0.5,4);
+        \node at (-0.9,6.4) {$\mathbf{Q}$};
+        \node[left] at (-1.3,3.5) {$\mathbf{Q}_i$};
+        \fill[impbody] (0,3) rectangle (6,4);
+        \fill[imphead!80] (2,3) rectangle (3,4);
+        \draw[gray!50, step=1] (0,0) grid (6,6);
+        \draw (0,0) rectangle (6,6);
+        \draw[->, thick, imphead] (3.1,3.5) -- (5.9,3.5);
+        \node[right, text=imphead] at (6.1,3.5) {$j = 1, 2, \dots$};
+        \node at (3,-0.6) {$\mathbf{S}$: never stored};
+        \node[text=white] at (2.5,3.5) {$\mathbf{S}_{ij}$};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \begin{keypoints}{Loop order}
+        \begin{itemize}
+          \item Outer: one block $\mathbf{Q}_i$ of $B_r$ rows, with its $m$, $\ell$, $\mathbf{O}_i$ kept in cache
+          \item Inner: stream blocks $\mathbf{K}_j, \mathbf{V}_j$ of $B_c$ rows
+          \item Tile $\mathbf{S}_{ij}=\mathbf{Q}_i\mathbf{K}_j^\top$ lives only in cache: fold it into $\mathbf{O}_i$, then discard
+        \end{itemize}
+      \end{keypoints}
+      \begin{notebox}{IO bounds (Dao et al.\ 2022)}
+        Standard: $\Theta(Nd+N^2)$\\
+        Flash: $\Theta(N^2d^2/M)$, \ $M$ = fast memory size
       \end{notebox}
     \end{column}
   \end{columns}

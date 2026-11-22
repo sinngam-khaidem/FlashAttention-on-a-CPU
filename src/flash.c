@@ -1,22 +1,23 @@
-/* Flash Attention (forward pass): tiles + online softmax. No N x N matrix.
+/* Flash Attention (Forward Pass)
  *
  * Q is split into blocks of Br rows, K and V into blocks of Bc rows.
- * For each Q block, every K/V block streams through cache once. Each Q row keeps
- * only three things between K/V blocks:
+ * 
+ * For each Q block, every K/V block streams through cache once. Each Q row keeps only three things between K/V blocks:
  *     m  running max of the scores seen so far
  *     l  running sum of exp(score - m)
  *     o  running (unnormalised) output, d floats
+ * 
  * When a new block of scores s_j with value rows v_j arrives (proposal, eq. 1):
  *     m_new = max(m_old, max_j s_j)
  *     l_new = exp(m_old - m_new) * l_old + sum_j exp(s_j - m_new)
  *     o_new = exp(m_old - m_new) * o_old + sum_j exp(s_j - m_new) * v_j
+ * 
  * After the last block, o is divided by l.
  *
  * exp(m_old - m_new) "rescales" the old totals: they were computed against the old
  * max, and this converts them to the new max. If the max did not change it is 1.
  *
- * Working set per step (floats): Br*d (Q block) + 2*Bc*d (K, V blocks)
- *                               + Br*d (O block) + Br*Bc (score tile) + 2*Br (m, l)
+ * Working set per step (floats): Br*d (Q block) + 2*Bc*d (K, V blocks) + Br*d (O block) + Br*Bc (score tile) + 2*Br (m, l)
  */
 
 #include <math.h>
@@ -24,8 +25,7 @@
 
 static int min_int(int a, int b) { return a < b ? a : b; }
 
-void attn_flash(const float *Q, const float *K, const float *V, float *O, int N, int d,
-                int Br, int Bc)
+void attn_flash(const float *Q, const float *K, const float *V, float *O, int N, int d, int Br, int Bc)
 {
     const float scale = 1.0f / sqrtf((float)d);
 
