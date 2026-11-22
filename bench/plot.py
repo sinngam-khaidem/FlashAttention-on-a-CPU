@@ -175,7 +175,7 @@ def e4():
     ax.plot([], [], color=INK2, lw=0.9, ls=(0, (3, 2)), label="arrays only (predicted)")
     log2_xticks(ax, ns)
     ax.set_yscale("log")
-    style(ax, "sequence length N", "peak resident memory (MiB)", "E4: memory footprint")
+    style(ax, "sequence length N", "peak resident memory (MiB)")
     ax.legend(frameon=False, fontsize=6.5, loc="upper left")
     save(fig, "fig_e4")
 
