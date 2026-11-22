@@ -6,7 +6,7 @@
 \usepackage{booktabs}
 \usepackage{algpseudocode}
 \usepackage[most]{tcolorbox}
-\usetikzlibrary{arrows.meta,positioning}
+\usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing}
 \graphicspath{{../results/}{figures/}}
 
 % ---- colours taken from the template ----
@@ -163,28 +163,41 @@
 \end{frame}
 
 \begin{frame}{The Obstacle: Softmax Needs the Whole Row}
+  \vspace*{1mm}{\small\textbf{Goal:} compute $\mathbf{O}$ block by block in fast memory; never write $\mathbf{S}$ or $\mathbf{P}$ to slow memory.}
   \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \begin{important}{Why not fuse the three steps?}
-        Working on blocks, $\mathbf{S}$ would never be stored. But row $i$ of the softmax is
-        \[P_{ij} = \frac{e^{S_{ij}-m_i}}{\ell_i}\]
-        \[m_i=\max_j S_{ij},\qquad \ell_i=\textstyle\sum_j e^{S_{ij}-m_i}\]
-        Both $m_i$ and $\ell_i$ need \emph{all} $N$ scores of the row first.
-      \end{important}
-    \end{column}
-    \begin{column}{0.46\textwidth}
-      \begin{keypoints}{The fix: online softmax}
+    \begin{column}{0.42\textwidth}
+      \begin{notebox}{Products: fine in blocks}
         \begin{itemize}
-          \item Process the row block by block
-          \item Keep only a running max $m$ and a running sum $\ell$
-          \item When the max grows, rescale what you already have
+          \item $S_{ij}=\mathbf{q}_i\cdot\mathbf{k}_j$ needs only row $i$ of $\mathbf{Q}$ and row $j$ of $\mathbf{K}$
+          \item $\mathbf{o}_i=\sum_j P_{ij}\,\mathbf{v}_j$ is a sum: add it up block by block
         \end{itemize}
-      \end{keypoints}
-      \begin{notebox}{Exact}
-        Same result as the full softmax, not an approximation (Milakov and Gimelshein, 2018).
       \end{notebox}
     \end{column}
+    \begin{column}{0.54\textwidth}
+      \begin{important}{The softmax is not}
+        \[P_{ij}=\frac{e^{S_{ij}}}{\sum_{k=1}^{N} e^{S_{ik}}}\]
+        \vspace{-3mm}
+        \begin{center}
+        \begin{tikzpicture}[x=4.8mm, y=4.2mm, font=\tiny]
+          \fill[imphead!25] (0,0) rectangle (3,1);
+          \draw[gray!60, step=1] (0,0) grid (9,1);
+          \draw[thick] (0,0) rectangle (3,1) (3,0) rectangle (6,1) (6,0) rectangle (9,1);
+          \node at (1.5,1.5) {block 1: here};
+          \node[text=gray] at (4.5,1.5) {not yet seen};
+          \node[text=gray] at (7.5,1.5) {not yet seen};
+          \draw[decorate, decoration={brace, mirror, amplitude=3pt}] (0,-0.2) -- (9,-0.2)
+            node[midway, below=3pt] {the denominator needs all $N$ scores of row $i$};
+        \end{tikzpicture}
+        \end{center}
+        \vspace{-2mm}
+        So no $P_{ij}$ can be finished from one block.
+      \end{important}
+    \end{column}
   \end{columns}
+  \begin{keypoints}{The fix: online softmax (next slide)}
+    Divide only at the end. Per row keep a running max $m$ (subtracted before $e^x$, to avoid overflow)
+    and a running sum $\ell$; rescale both when $m$ grows. Exact.
+  \end{keypoints}
 \end{frame}
 
 \begin{frame}{Splitting the Softmax}
