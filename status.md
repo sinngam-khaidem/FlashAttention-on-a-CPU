@@ -3,7 +3,7 @@
 Last updated: 2026-11-22
 
 ## Current phase
-Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
+Phase 3 done (simulator, E5: slopes match the paper). Next: Phase 4 (E2, E3, E4, E6 benchmarks + plots).
 
 ## Progress
 
@@ -12,8 +12,8 @@ Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
 | 0 | Setup (venv, perf) | done |
 | 1 | Harness + naive (Makefile, common.h, main.c, naive.c) | done |
 | 2 | Blocked + flash, E1 correctness, E7 fast build | done |
-| 3 | Simulator, E5 | not started |
-| 4 | Benchmarks E2, E3, E4, E6 + plots | started: E7 part of run.py / plot.py done |
+| 3 | Simulator, E5 | done |
+| 4 | Benchmarks E2, E3, E4, E6 + plots | started: E5 and E7 parts of run.py / plot.py done |
 | 5 | Report + talk | not started |
 
 ## Done
@@ -43,6 +43,8 @@ Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
 - 2026-11-22: Official E7 grid on our machine (threads 1, 2, 4, 8 x d 16, 32, 64, 128, N = 8192): `results/e7_cvigdesktop1.csv`. Flash vs blocked rises with more threads AND with smaller d: from 0.95x (1 thread, d = 128) to 1.78x (8 threads, d = 16). Flash vs naive: about 1.3 to 1.4x up to 4 threads, 1.77 to 1.89x at 8 threads.
 - 2026-11-22: Tried the same grid on Arka's machine (threads up to 20). The quiet check stopped it after 2 rows: Arka was using his desktop (browser + editors, about 0.8 cores). Needs a quiet slot.
 - 2026-11-22: Put the project under git (branch `main`, first commit). `.gitignore` leaves out `.venv/`, Python caches and the built binaries (`attn`, `attn_fast`, `tests/stream`). Not pushed yet: no GitHub remote (SSH key not added to GitHub, `gh` not installed).
+- 2026-11-22: Phase 3 done. Wrote `sim/memsim.py`: fast memory of M floats, every load/store counted, `FastMemoryFull` raised if the buffers held at once exceed M. The algorithms never see the slow arrays directly, so nothing can be used without being counted. naive (no reuse across rows), blocked (B x B tiles, B = largest with 2Bd + B^2 <= M) and flash (Q blocks outside, K/V blocks inside, like flash.c) on top of it. 21 new tests (53 total pass): correct vs NumPy and peak <= M for 5 sizes x 3 algorithms, oversized tiles raise, traffic equals the hand derived formula exactly, simulator flash gives the same O as the C flash on the same Q, K, V, and small sweeps give the paper's slopes.
+- 2026-11-22: E5 run (`bench/run.py e5`, about 70 s; `bench/plot.py e5` makes `results/fig_e5.{pdf,png}`). Slopes match the paper (table in Results). Two edge effects, both explained by the theory: at small sizes the linear 2Nd term and the rounding in ceil(N/Br) lower the slope, and when d^2 reaches M (d = 256, M = 65536) flash moves as much as blocked, because the paper's bounds assume M much larger than d^2.
 
 ## Blockers / needs the user
 - (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).
@@ -62,6 +64,8 @@ Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
 - `attn --dump` writes the exact Q, K, V, O to a file so Python checks C on the same inputs (no need to copy the C random generator into Python).
 - Known issue for Phase 4: `perf stat` counts the whole process, including filling Q, K, V. That is tiny for large N but matters for small N (E6). Handle it in run.py (for example by subtracting a run that skips attention).
 - Python environment via `uv` in a project venv (neither miniconda Python 3.14 nor /usr/bin/python3 3.8 has numpy).
+- Simulator flash tile rule: the paper's rule with Br and Bc swapped, because our loop order is swapped (paper Algorithm 1 has K/V blocks outside; flash.c and FlashAttention-2 have Q blocks outside). Bc = min(d, M / 4d), Br = the rest of fast memory. In our order K and V are reread once per Q block, so a big Br is what saves traffic. Same Theta(N^2 d^2 / M).
+- Simulator naive = no reuse across rows (K and V streamed again for every row of Q). A real cache gives naive some reuse for free when K fits, so the simulator's naive is the worst case; blocked is the paper's "standard attention".
 - Minimal layout: one binary `attn` (naive / blocked / flash chosen on the command line), one pytest file, one benchmark script, one plot script. The simulator's NumPy flash doubles as the reference for debugging online softmax.
 
 ## Results so far
@@ -112,6 +116,15 @@ Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
   | 2 | 1.24x / 1.35x | 1.15x / 1.37x | 1.02x / 1.40x | 0.97x / 1.41x |
   | 4 | 1.37x / 1.47x | 1.26x / 1.44x | 1.10x / 1.44x | 1.02x / 1.43x |
   | 8 | 1.78x / 1.89x | 1.57x / 1.82x | 1.30x / 1.80x | 1.14x / 1.77x |
+- E5 simulator (`results/e5.csv`, `results/fig_e5.pdf`). Base point d = 64, M = 65536 floats (= our 256 KiB L2); d and M sweeps at N = 8192. Log-log slope of traffic, all points / last 3 points:
+
+  | vary | naive | blocked (standard) | flash | paper: standard / flash |
+  |---|---|---|---|---|
+  | N (256 to 8192) | 2.00 / 2.00 | 1.96 / 1.99 | 1.77 / 1.93 | 2 / 2 |
+  | d (16 to 256) | 0.96 / 0.98 | 0.26 / 0.47 | 2.12 / 2.18 | 0 / 2 |
+  | M (8K to 256K) | 0.00 / 0.00 | -0.13 / -0.06 | -1.12 / -0.93 | 0 / -1 |
+
+  At N = 8192, d = 64, M = L2: naive 8.86e9 floats, blocked 3.14e8, flash 3.04e7 (10x less than blocked, 290x less than naive). Flash's count is exactly 2Nd + 2Nd ceil(N/Br). Blocked's d slope rises at large d because its matrix product traffic (about 2N^2 d / B with B near sqrt(M)) stops being small once d^2 approaches M; the paper's Theta(Nd + N^2) assumes it is small. At d = 256 (d^2 = M) flash and blocked move about the same (6.2e8 vs 6.0e8).
 - Time for the math vs time to move naive's data (N = 4096, about 215 MB of DRAM traffic, 4.3 GFLOP):
 
   | Setup | math (measured) | data at measured bandwidth | flash speedup |
@@ -125,5 +138,5 @@ Phase 2 done (E1 passes). Next: Phase 3 (simulator, E5).
 - First naive timings (single runs, core 2, not yet the official median of 5): N=512 0.018 s, 1024 0.072 s, 2048 0.279 s, 4096 1.12 s. Roughly 4x per doubling of N, as expected for N^2 work.
 
 ## Next steps
-1. sim/memsim.py: two level memory with capacity M, explicit load/store counting, naive / blocked / flash on top of it.
-2. Simulator tests in test_all.py; sweep N, d, M and fit log-log slopes (E5).
+1. Phase 4: rest of `bench/run.py` (E2 N sweep, E3 tile sweep, E4 peak memory, E6 small N) with perf, `taskset -c 2`, median of 5, quiet machine; handle perf counting the setup for small N (E6). Plots in `bench/plot.py` with the same variant colors as E5.
+2. Optional: E7 on Arka's machine in a quiet slot; push to GitHub once a remote exists.

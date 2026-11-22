@@ -63,8 +63,8 @@ A phase is done only when its check passes.
 
 **Phase 2.** Flash keeps, per Q row, a running max m, a running sum l and a partial output O, updated per K/V block exactly as in the proposal, then divides by l at the end. Tile sizes are command line arguments so E3 needs no recompiling.
 
-**Phase 3.** One file. Fast memory has capacity M floats; every `load`/`store` is counted; going over M raises an error. Flash picks tiles like the paper: Bc = ceil(M / 4d), Br = min(Bc, d). Sweep N, d, M one at a time and fit log-log slopes.
-Expected: flash traffic slope 2 in N, 2 in d, -1 in M. Standard: about 2 in N for large N, flat in M.
+**Phase 3 (done).** One file. Fast memory has capacity M floats; every `load`/`store` is counted; going over M raises an error. Flash picks tiles like the paper but with Br and Bc swapped, because our loop order (Q blocks outside, as in flash.c) is the paper's swapped: Bc = min(d, M / 4d), Br = the rest of fast memory. Sweep N, d, M one at a time and fit log-log slopes (`bench/run.py e5`, `bench/plot.py e5`).
+Expected: flash traffic slope 2 in N, 2 in d, -1 in M. Standard: about 2 in N for large N, flat in M. Got: flash 1.93, 2.1, -1.1; standard 1.99, about 0, about 0 (see status.md).
 
 **Phase 4.** Every measurement: pinned with `taskset -c 2`, 5 runs, median.
 - perf events (tested): `cycles, instructions, L1-dcache-load-misses, l2_rqsts.miss, l2_rqsts.demand_data_rd_miss, LLC-load-misses, longest_lat_cache.miss`, all with `:u`.
