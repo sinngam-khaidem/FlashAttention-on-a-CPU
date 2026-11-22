@@ -29,7 +29,12 @@ bench: attn
 	$(PY) bench/run.py all
 	$(PY) bench/plot.py all
 
+# The report (needs tectonic: brew install tectonic). Figures come from results/.
+report: report/report.pdf
+report/report.pdf: report/report.tex results/*.pdf report/figures/*.pdf
+	cd report && tectonic -X compile report.tex
+
 clean:
 	rm -f attn attn_fast
 
-.PHONY: all test bench clean
+.PHONY: all test bench report clean

@@ -3,7 +3,7 @@
 Last updated: 2026-11-22
 
 ## Current phase
-Phase 4 done (`make bench` reruns E2 to E6 and redraws every figure). Next: Phase 5 (report + talk).
+Phase 5 report done (`report/report.pdf`, 11 pages). Slides not made (user asked for the report only).
 
 ## Progress
 
@@ -14,7 +14,7 @@ Phase 4 done (`make bench` reruns E2 to E6 and redraws every figure). Next: Phas
 | 2 | Blocked + flash, E1 correctness, E7 fast build | done |
 | 3 | Simulator, E5 | done |
 | 4 | Benchmarks E2, E3, E4, E6 + plots | done (E7 on Arka's machine still optional) |
-| 5 | Report + talk | not started |
+| 5 | Report + talk | report done; slides not made (user's choice) |
 
 ## Done
 - 2026-11-21: Read the proposal. Checked the machine (i7-9700K, L1d 32 KiB, L2 256 KiB, L3 12 MiB, 46 GiB RAM, native Linux). Wrote plan.md and status.md.
@@ -47,6 +47,7 @@ Phase 4 done (`make bench` reruns E2 to E6 and redraws every figure). Next: Phas
 - 2026-11-22: E5 run (`bench/run.py e5`, about 70 s; `bench/plot.py e5` makes `results/fig_e5.{pdf,png}`). Slopes match the paper (table in Results). Two edge effects, both explained by the theory: at small sizes the linear 2Nd term and the rounding in ceil(N/Br) lower the slope, and when d^2 reaches M (d = 256, M = 65536) flash moves as much as blocked, because the paper's bounds assume M much larger than d^2.
 - 2026-11-22: Phase 4 done. `main.c` got `--repeat R` (average time per call over R calls, for E6 where one call takes microseconds). `bench/run.py` got e2, e3, e4, e6 and `all`: every run pinned to core 2 with taskset, median of 5, correctness check first, quiet check before each group (now waits up to about 30 s for a short spike to pass, since one spike from my own editing stopped the first attempt at E3). perf output is parsed per event, and the run stops if a counter is missing or multiplexed (perf drops the `:u` from some event names in its output, which first hid two counters). `bench/plot.py` draws fig_e2, fig_e3, fig_e4, fig_e6 with the same color and marker per variant in every figure. New `make bench` target. Ran `make bench` end to end on a quiet machine (about 6 min).
 - 2026-11-22: Repeatability (two full runs): runtimes agree within 0.3%, L1 misses identical. Flash's L3 misses are small and noisy (N = 4096: 1.95e5 in one run, 2.2e4 in the other), because at that size other programs' L3 use is a big share; naive and blocked are steady (millions). Flash's inner loop assembly was already checked during the JCC investigation (same P x V instructions as naive).
+- 2026-11-22: Phase 5: wrote the report (`report/report.tex`, LaTeX, built with tectonic 0.17 installed via linuxbrew since the machine has no TeX; `make report`). 11 pages: background (online softmax, IO bounds, CPU vs GPU memory), implementation (3 variants, builds, tests, simulator), setup, one section per experiment E1 to E7 with the proposal's hypothesis and verdict, discussion (why no runtime gain at -O2, hardware caches vs explicit memory, JCC erratum), limitations, conclusion. New number for it: simulator with M = L3 size predicts 1.10 GB of traffic for blocked at N = 8192 against 0.99 GB measured by perf (flash: 8.4 MB predicted, 21.5 MB measured). E1 errors: blocked exactly 0 vs naive (same operations in the same order), flash 1.2 to 1.6e-7.
 
 ## Blockers / needs the user
 - (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).
@@ -156,5 +157,5 @@ Phase 4 done (`make bench` reruns E2 to E6 and redraws every figure). Next: Phas
 - First naive timings (single runs, core 2, not yet the official median of 5): N=512 0.018 s, 1024 0.072 s, 2048 0.279 s, 4096 1.12 s. Roughly 4x per doubling of N, as expected for N^2 work.
 
 ## Next steps
-1. Phase 5: report (setup, method, one section per experiment E1 to E7, honest limits: prefetcher, scalar `-O2` code, small N, noisy small L3 counts) and slides following the proposal's presentation plan.
-2. Optional: E7 on Arka's machine in a quiet slot; push to GitHub once a remote exists.
+1. Read the report and send corrections (wording, course name, anything to add or drop).
+2. Optional: E7 on Arka's machine in a quiet slot (would replace the "preliminary" paragraph in E7); push to GitHub once a remote exists; slides if wanted later.

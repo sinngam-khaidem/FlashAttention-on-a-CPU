@@ -74,7 +74,7 @@ Expected: flash traffic slope 2 in N, 2 in d, -1 in M. Standard: about 2 in N fo
 - Flash working set per step (floats): `Br*d + 2*Bc*d + Br*d + Br*Bc + 2*Br`. Used to mark L1 and L2 limits on the E3 plot (table in environment.md 1.4).
 - Look at the flash inner loop assembly once (`objdump -d`) to confirm nothing odd (done during the JCC investigation).
 
-**Phase 5.** Report: setup, method, one section per experiment, honest limits (prefetcher, scalar code, small N). Slides follow the proposal's presentation plan.
+**Phase 5 (report done).** Report: `report/report.tex` (LaTeX, `make report`, needs tectonic): setup, method, one section per experiment, honest limits (prefetcher, scalar code, small N). Slides: not made; the user asked for the report only.
 
 ## Dropped to stay minimal
 - Separate correctness program: replaced by `--check` + one pytest file.
