@@ -3,7 +3,7 @@
 Last updated: 2026-11-22
 
 ## Current phase
-Phase 5 report done (`report/report.pdf`, 11 pages). Slides not made (user asked for the report only).
+Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/report.pdf`, 11 pages each). Slides not made (user asked for the report only).
 
 ## Progress
 
@@ -48,6 +48,8 @@ Phase 5 report done (`report/report.pdf`, 11 pages). Slides not made (user asked
 - 2026-11-22: Phase 4 done. `main.c` got `--repeat R` (average time per call over R calls, for E6 where one call takes microseconds). `bench/run.py` got e2, e3, e4, e6 and `all`: every run pinned to core 2 with taskset, median of 5, correctness check first, quiet check before each group (now waits up to about 30 s for a short spike to pass, since one spike from my own editing stopped the first attempt at E3). perf output is parsed per event, and the run stops if a counter is missing or multiplexed (perf drops the `:u` from some event names in its output, which first hid two counters). `bench/plot.py` draws fig_e2, fig_e3, fig_e4, fig_e6 with the same color and marker per variant in every figure. New `make bench` target. Ran `make bench` end to end on a quiet machine (about 6 min).
 - 2026-11-22: Repeatability (two full runs): runtimes agree within 0.3%, L1 misses identical. Flash's L3 misses are small and noisy (N = 4096: 1.95e5 in one run, 2.2e4 in the other), because at that size other programs' L3 use is a big share; naive and blocked are steady (millions). Flash's inner loop assembly was already checked during the JCC investigation (same P x V instructions as naive).
 - 2026-11-22: Phase 5: wrote the report (`report/report.tex`, LaTeX, built with tectonic 0.17 installed via linuxbrew since the machine has no TeX; `make report`). 11 pages: background (online softmax, IO bounds, CPU vs GPU memory), implementation (3 variants, builds, tests, simulator), setup, one section per experiment E1 to E7 with the proposal's hypothesis and verdict, discussion (why no runtime gain at -O2, hardware caches vs explicit memory, JCC erratum), limitations, conclusion. New number for it: simulator with M = L3 size predicts 1.10 GB of traffic for blocked at N = 8192 against 0.99 GB measured by perf (flash: 8.4 MB predicted, 21.5 MB measured). E1 errors: blocked exactly 0 vs naive (same operations in the same order), flash 1.2 to 1.6e-7.
+- 2026-11-22: User asked for the report as a doc instead: made a Claude Doc with the same content, tables and all 7 figures (https://claude.ai/artifact/J8RnQreJTfrye1LtePMYQU). `report/report.tex` and `report.pdf` are kept in the repo as the LaTeX version.
+- 2026-11-22: User meant a Word file: made `report/report.docx` (11 pages, A4, Times New Roman 11 pt) with the same content as the LaTeX report: all 7 figures, 7 tables, the 3 equations and the Flash algorithm rendered from LaTeX as images. Built with docx-js; passes the docx schema validation; checked by rendering every page.
 
 ## Blockers / needs the user
 - (Resolved 2026-11-22) perf installed. Note: `perf_event_paranoid = 1` resets on reboot. Re-run `sudo sysctl kernel.perf_event_paranoid=1` after a reboot, or make it permanent (command in environment.md 2.3).

@@ -18,6 +18,7 @@
  * Working set per step (floats): Br*d (Q block) + 2*Bc*d (K, V blocks)
  *                               + Br*d (O block) + Br*Bc (score tile) + 2*Br (m, l)
  */
+
 #include <math.h>
 #include "common.h"
 
