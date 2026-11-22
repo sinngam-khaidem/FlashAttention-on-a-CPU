@@ -185,28 +185,21 @@ def e4():
 
 
 def e6():
+    """One panel: speedup over naive at small N (scalar build)."""
     rows = read("e6")
     ns = sorted({int(r["N"]) for r in rows})
     t = {(int(r["N"]), r["variant"]): float(r["seconds_per_call"]) for r in rows}
-    fig, axes = plt.subplots(1, 2, figsize=(5.2, 2.4))
-    for r in rows:
-        r["us"] = float(r["seconds_per_call"]) * 1e6
-    variant_lines(axes[0], rows, "N", "us")
-    axes[0].set_yscale("log")
-    log2_xticks(axes[0], ns)
-    style(axes[0], "sequence length N", "time per call (µs)", "(a) time per call")
-    axes[0].legend(frameon=False, fontsize=6.5, loc="upper left")
-    ax = axes[1]
+    fig, ax = plt.subplots(figsize=(3.4, 2.4))
     ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
     for v in ("flash", "blocked"):
         color, marker = VARIANT[v]
         ys = [t[n, "naive"] / t[n, v] for n in ns]
-        ax.plot(ns, ys, color=color, lw=2, marker=marker, ms=5, mec="white", mew=1.0,
-                zorder=3, label=v)
+        ax.plot(ns, ys, color=color, lw=2, marker=marker, ms=5, mec="white", mew=1.0, zorder=3,
+                label=v)
     log2_xticks(ax, ns)
+    ax.legend(frameon=False, fontsize=7, loc="upper left")
     ax.set_ylim(0.8, 1.2)        # fair range: a few % should look like a few %
-    ax.legend(frameon=False, fontsize=6.5, loc="upper left")
-    style(ax, "sequence length N", "speedup over naive (×)", "(b) speedup over naive")
+    style(ax, "sequence length N", "speedup over naive (×)")
     save(fig, "fig_e6")
 L3_BYTES_OF = {"cvigdesktop1": 12 * 2**20, "aalok": 19.25 * 2**20}
 MACHINE = {"cvigdesktop1": "i7-9700K, 8 cores", "aalok": "i9-10900X, 10 cores"}
@@ -297,148 +290,101 @@ def e5():
 
 
 def speedup():
+    """Main figure, two panels.
+    (a) main machine: cost per score element of naive and flash vs N (naive's cliff).
+    (b) flash's speedup over naive vs N, one line per machine, each machine's L3 limit marked."""
     import statistics
     order = list(MACHINE)            # main machine first, then the others
     paths = sorted(RESULTS.glob("speedup_*.csv"),
                    key=lambda p_: (order.index(p_.stem[8:]) if p_.stem[8:] in order else 99, p_.stem))
     if not paths:
         sys.exit("no results/speedup_*.csv; run bench/run.py speedup first")
-    hosts = [list(csv.DictReader(open(p_))) for p_ in paths]
-    fig, axes = plt.subplots(len(hosts), 3, figsize=(7.0, 2.5 * len(hosts)), squeeze=False)
-    fcolor = VARIANT["flash"][0]
 
-    def groups(rows, part, key):
+    def by_n(path):
         out = {}
-        for r in rows:
-            if r["part"] == part:
-                out.setdefault(int(r[key]), []).append(r)
+        for r in csv.DictReader(open(path)):
+            if r["part"] == "N":
+                out.setdefault(int(r["N"]), []).append(r)
         return dict(sorted(out.items()))
 
-    def ratio_stats(rs, base):
-        q = sorted(float(r[base + "_s"]) / float(r["flash_s"]) for r in rs if r[base + "_s"])
-        if not q:
-            return None
-        lo, hi = (statistics.quantiles(q, n=4)[0], statistics.quantiles(q, n=4)[2]) if len(q) > 1 else (q[0], q[0])
-        return statistics.median(q), lo, hi
-
-    for row, rows in enumerate(hosts):
-        host = rows[0]["host"]
-        tiles = f"{rows[-1]['Br']}×{rows[-1]['Bc']}"
-        threads = max(int(r["threads"]) for r in rows)
-        # (a) time per score element (runtime / N^2): flat = no slowdown beyond the N^2 work
-        ax = axes[row][0]
-        byn = groups(rows, "N", "N")
-        ns = list(byn)
-        for v, (color, marker) in VARIANT.items():
-            pts = [(n, statistics.median(float(r[v + "_s"]) for r in rs) * 1e9 / n ** 2)
-                   for n, rs in byn.items() if rs[0][v + "_s"]]
-            ax.plot([p_[0] for p_ in pts], [p_[1] for p_ in pts], color=color, lw=2, marker=marker,
-                    ms=4.5, mec="white", mew=0.9, zorder=3, label=v)
-        missing = [n for n, rs in byn.items() if not rs[0]["naive_s"]]
-        if missing:
-            gib = 4 * missing[0] ** 2 / 2 ** 30
-            ax.text(missing[0], 0.21, f"naive, blocked:\n{gib:.0f} GiB N×N\ndoes not fit", ha="right",
-                    va="top", transform=ax.get_xaxis_transform(), fontsize=6, color=INK2)
-        log2_xticks(ax, ns)
-        ax.set_xticklabels([f"{n // 1024}K" for n in ns], fontsize=6.5)
-        ax.set_ylim(0, None)
-        style(ax, "sequence length N", "time per score element (ns)", f"(a) runtime / N², {threads} threads")
-        if row == 0:
-            ax.legend(frameon=False, fontsize=6.5, loc="upper center")
-        # (b) speedup vs N
-        ax = axes[row][1]
-        ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
-        for base, ls, mfc in (("naive", "-", fcolor), ("blocked", (0, (4, 2)), "white")):
-            st = [(n, ratio_stats(rs, base)) for n, rs in byn.items()]
-            st = [(n, x) for n, x in st if x]
-            xs = [n for n, _ in st]
-            med = [x[0] for _, x in st]
-            err = [[x[0] - x[1] for _, x in st], [x[2] - x[0] for _, x in st]]
-            ax.errorbar(xs, med, yerr=err, color=fcolor, lw=1.8 if base == "naive" else 1.2, ls=ls,
-                        marker="o", ms=4.5, mfc=mfc, mec=fcolor, capsize=2, elinewidth=0.8, zorder=3,
-                        label=f"over {base}")
-            ax.annotate(f"{med[-1]:.2f}×", (xs[-1], med[-1]), xytext=(5, 0), textcoords="offset points",
-                        va="center", fontsize=6.5, color=INK)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.7))
+    # (a) main machine
+    host0 = paths[0].stem[8:]
+    data = by_n(paths[0])
+    ns = list(data)
+    for v in ("naive", "flash"):
+        color, marker = VARIANT[v]
+        pts = [(n, statistics.median(float(r[v + "_s"]) for r in rs) * 1e9 / n ** 2)
+               for n, rs in data.items() if rs[0][v + "_s"]]
+        ax1.plot([x for x, _ in pts], [y for _, y in pts], color=color, lw=2, marker=marker, ms=5,
+                 mec="white", mew=1.0, zorder=3)
+        ax1.annotate(v, pts[-1], xytext=(6, 0), textcoords="offset points", va="center",
+                     fontsize=7, color=INK)
+    missing = [n for n, rs in data.items() if not rs[0]["naive_s"]]
+    if missing:
+        ax1.annotate(f"naive at {missing[0] // 1024}K:\nneeds {4 * missing[0] ** 2 / 2 ** 30:.0f} GiB,\ndoes not fit",
+                     (missing[0], 0.62), xycoords=("data", "axes fraction"), ha="center", va="top",
+                     fontsize=6.5, color=INK2)
+    l3 = L3_BYTES_OF.get(host0)
+    if l3:
+        vline(ax1, l3 / 256, f"K, V exceed L3 ({l3 / 2 ** 20:.0f} MiB)", y=0.08, ha="right")
+    log2_xticks(ax1, ns)
+    ax1.set_xticklabels([f"{n // 1024}K" for n in ns], fontsize=6.5)
+    ax1.set_xlim(ns[0] / 1.3, ns[-1] * 1.9)
+    ax1.set_ylim(0, None)
+    style(ax1, "sequence length N", "time per score element (ns)",
+          f"(a) cost per element, {MACHINE.get(host0, host0)}")
+    # (b) speedup, one line per machine
+    ax2.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
+    shades = [(RAMP[3], "o"), (RAMP[1], "s")]
+    for k, path in enumerate(paths):
+        host = path.stem[8:]
+        color, marker = shades[k % len(shades)]
+        pts = []
+        for n, rs in by_n(path).items():
+            if rs[0]["naive_s"]:
+                pts.append((n, statistics.median(float(r["naive_s"]) / float(r["flash_s"]) for r in rs)))
+        ax2.plot([x for x, _ in pts], [y for _, y in pts], color=color, lw=2, marker=marker, ms=5,
+                 mec="white", mew=1.0, zorder=3, label=MACHINE.get(host, host))
+        left = k == 0 and len(paths) > 1        # first machine's label to the left of its point
+        ax2.annotate(f"{pts[-1][1]:.1f}×", pts[-1], xytext=(-7 if left else 7, 0),
+                     textcoords="offset points", va="center", ha="right" if left else "left",
+                     fontsize=7, color=INK)
         l3 = L3_BYTES_OF.get(host)
         if l3:
-            vline(ax, l3 / (64 * 4), "K, V > L3", y=0.1, ha="right")
-        log2_xticks(ax, ns)
-        ax.set_xticklabels([f"{n // 1024}K" for n in ns], fontsize=6.5)
-        ax.set_xlim(ns[0] / 1.3, ns[-1] * 1.6)
-        ax.set_ylim(0, None)
-        style(ax, "sequence length N", "speedup of flash (×)", f"(b) speedup, flash tiles {tiles}")
-        if row == 0:
-            ax.legend(frameon=False, fontsize=6.5, loc="upper left")
-        # (c) speedup vs threads
-        ax = axes[row][2]
-        ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
-        byt = groups(rows, "threads", "threads")
-        ths = list(byt)
-        for base, ls, mfc in (("naive", "-", fcolor), ("blocked", (0, (4, 2)), "white")):
-            st = [(t_, ratio_stats(rs, base)) for t_, rs in byt.items()]
-            med = [x[0] for _, x in st]
-            err = [[x[0] - x[1] for _, x in st], [x[2] - x[0] for _, x in st]]
-            ax.errorbar(ths, med, yerr=err, color=fcolor, lw=1.8 if base == "naive" else 1.2, ls=ls,
-                        marker="o", ms=4.5, mfc=mfc, mec=fcolor, capsize=2, elinewidth=0.8, zorder=3)
-            ax.annotate(f"{med[-1]:.2f}×", (ths[-1], med[-1]), xytext=(5, 0), textcoords="offset points",
-                        va="center", fontsize=6.5, color=INK)
-        ax.set_xlim(ths[0] / 1.3, ths[-1] * 1.6)
-        log2_xticks(ax, ths)
-        ax.set_ylim(0, None)
-        nfix = rows[[r["part"] for r in rows].index("threads")]["N"] if any(r["part"] == "threads" for r in rows) else ""
-        style(ax, "threads", "speedup of flash (×)", f"(c) speedup vs threads, N = {int(nfix) // 1024}K")
-        axes[row][0].set_ylabel(f"{MACHINE.get(host, host)}\ntime per score element (ns)")
-    ymax = max(a_.get_ylim()[1] for a_ in list(axes[:, 1]) + list(axes[:, 2]))
-    for a_ in list(axes[:, 1]) + list(axes[:, 2]):
-        a_.set_ylim(0, ymax)
+            ax2.axvline(l3 / 256, color=color, lw=0.8, ls=":", zorder=1)
+    ax2.legend(frameon=False, fontsize=6.5, loc="upper left")
+    log2_xticks(ax2, ns)
+    ax2.set_xticklabels([f"{n // 1024}K" for n in ns], fontsize=6.5)
+    ax2.set_xlim(ns[0] / 1.3, ns[-1] * 1.9)
+    ax2.set_ylim(0, None)
+    style(ax2, "sequence length N", "speedup of flash over naive (×)", "(b) speedup over naive")
     save(fig, "fig_speedup")
 
 
 def e7():
+    """One panel: gain of flash over blocked (the part due to never storing N x N),
+    against threads, one line per head dimension. Main machine only."""
     data = load_e7()
     if not data:
         sys.exit("no results/e7_*.csv found; run bench/run.py e7 first")
-    hosts = list(data)
-    fig, axes = plt.subplots(len(hosts), 2, figsize=(7.0, 2.6 * len(hosts)),
-                             squeeze=False, sharey=True)
-    panels = [("blocked", "(a) flash vs blocked: gain from not storing N × N"),
-              ("naive", "(b) flash vs naive: total gain")]
-    for row, host in enumerate(hosts):
-        cells = data[host]
-        threads = sorted({t for t, _ in cells})
-        ds = sorted({d for _, d in cells})
-        for col, (base, title) in enumerate(panels):
-            ax = axes[row][col]
-            ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
-            for i, d in enumerate(ds):
-                ys = [cells[(t, d)][base] / cells[(t, d)]["flash"] for t in threads]
-                color = RAMP[i % len(RAMP)]
-                ax.plot(threads, ys, color=color, lw=2, marker="o", ms=5,
-                        mec="white", mew=1.2, zorder=3, label=f"d = {d}")
-                if col == 0:   # direct labels where lines are well separated
-                    ax.annotate(f"d = {d}", (threads[-1], ys[-1]), xytext=(6, 0),
-                                textcoords="offset points", va="center", fontsize=7,
-                                color=INK)
-            ax.set_xscale("log", base=2)
-            ax.set_xticks(threads)
-            ax.set_xticklabels([str(t) for t in threads])
-            ax.set_xlim(threads[0] / 1.25, threads[-1] * (1.9 if col == 0 else 1.25))
-            ax.grid(axis="y", color=GRID, lw=0.6, zorder=0)
-            ax.spines[["top", "right"]].set_visible(False)
-            ax.set_xlabel("threads")
-            if col == 0:
-                ax.set_ylabel(f"{MACHINE.get(host, host)}\nspeedup of flash (×)")
-            if row == 0:
-                ax.set_title(title, fontsize=8.5, loc="left", color=INK)
-    axes[0][1].legend(frameon=False, fontsize=7, loc="upper left", title="head dim",
-                      title_fontsize=7)
-    ymax = max(l.get_ydata().max() for ax in axes.flat for l in ax.lines[1:])
-    for ax in axes.flat:
-        ax.set_ylim(0.8, ymax * 1.08)
-    fig.tight_layout()
-    for ext in ("pdf", "png"):
-        fig.savefig(RESULTS / f"fig_e7.{ext}", dpi=300, bbox_inches="tight")
-    print("wrote", RESULTS / "fig_e7.pdf")
+    host = "cvigdesktop1" if "cvigdesktop1" in data else list(data)[0]
+    cells = data[host]
+    threads = sorted({t for t, _ in cells})
+    ds = sorted({d for _, d in cells})
+    fig, ax = plt.subplots(figsize=(3.6, 2.6))
+    ax.axhline(1.0, color=INK2, lw=0.8, ls=(0, (3, 2)), zorder=1)
+    for i, d in enumerate(ds):
+        ys = [cells[(t, d)]["blocked"] / cells[(t, d)]["flash"] for t in threads]
+        ax.plot(threads, ys, color=RAMP[i % len(RAMP)], lw=2, marker="o", ms=5, mec="white",
+                mew=1.2, zorder=3)
+        ax.annotate(f"d = {d}", (threads[-1], ys[-1]), xytext=(6, 0), textcoords="offset points",
+                    va="center", fontsize=7, color=INK)
+    log2_xticks(ax, threads)
+    ax.set_xlim(threads[0] / 1.25, threads[-1] * 1.9)
+    ax.set_ylim(0.8, None)
+    style(ax, "threads", "speedup of flash over blocked (×)")
+    save(fig, "fig_e7")
 
 
 if __name__ == "__main__":
