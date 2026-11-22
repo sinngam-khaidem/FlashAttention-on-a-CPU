@@ -6,6 +6,7 @@
 \usepackage{booktabs}
 \usepackage{algpseudocode}
 \usepackage[most]{tcolorbox}
+\usepackage{listings}
 \usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing}
 \graphicspath{{../results/}{figures/}}
 
@@ -15,6 +16,10 @@
 \definecolor{keyhead}{HTML}{861935}\definecolor{keybody}{HTML}{F9F3F5}\definecolor{keybar}{HTML}{C997A4}
 \definecolor{notehead}{HTML}{2C5D8A}\definecolor{notebody}{HTML}{F4F7F9}\definecolor{notebar}{HTML}{A0B6CA}
 \newcommand{\hl}[1]{\textcolor{imphead}{#1}}
+\lstset{basicstyle=\ttfamily\scriptsize, keywordstyle=\color{notehead}\bfseries,
+  commentstyle=\color{imphead}\itshape, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, aboveskip=0pt, belowskip=0pt, backgroundcolor=\color{notebody},
+  frame=leftline, rulecolor=\color{notebar}, framerule=2pt, xleftmargin=4pt, framexleftmargin=4pt}
 
 % ---- plain theme like the template ----
 \setbeamertemplate{navigation symbols}{}
@@ -55,7 +60,7 @@
     \item Problem: attention moves an $N\times N$ matrix through memory
     \item Why that is slow: the memory hierarchy and standard attention
     \item Idea: split the softmax, so the $N\times N$ matrix is never stored
-    \item What we built: naive and Flash attention in C, plus a memory simulator
+    \item Implementation: naive and Flash in C, tiles, threads, tests, simulator
     \item Main result: speedup over naive attention on two CPUs
     \item Why it works: cache sizes, memory traffic, arithmetic speed, theory
   \end{enumerate}
@@ -282,75 +287,299 @@
 
 \begin{frame}{What We Built}
   \begin{columns}[T]
-    \begin{column}{0.55\textwidth}
-      \begin{notebox}{Two implementations, plain C11}
-        \centering\footnotesize
-        \begin{tabular}{lll}
-          \toprule & How & Stores $N\times N$ \\ \midrule
-          naive & row by row & yes \\
-          Flash & tiles + online softmax & \hl{no} \\ \bottomrule
+    \begin{column}{0.6\textwidth}
+      \begin{notebox}{The code}
+        \scriptsize
+        \begin{tabular}{@{}ll@{}}
+          \texttt{src/naive.c} & standard attention, stores $N\times N$ \\
+          \texttt{src/flash.c} & tiles + online softmax, \hl{no $N\times N$} \\
+          \texttt{src/common.h} & allocation, inputs, threads \\
+          \texttt{src/main.c} & command line, timing, check \\
+          \texttt{sim/memsim.py} & memory simulator (Python) \\
+          \texttt{tests/test\_all.py} & 53 correctness tests \\
+          \texttt{bench/run.py, plot.py} & experiments and figures \\
         \end{tabular}
       \end{notebox}
-      \begin{keypoints}{Fair comparison}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \begin{keypoints}{Data layout}
         \begin{itemize}
-          \item Same compiler flags for all (AVX2 + OpenMP)
-          \item Flash only changes how data moves
+          \item $\mathbf{Q},\mathbf{K},\mathbf{V},\mathbf{O}$: $N\times d$ float32, row major
+          \item One row = $d$ floats = 256 B = 4 cache lines ($d=64$)
+          \item 64-byte aligned, so rows start on a cache line
+          \item Inputs: uniform in $[-1,1)$, fixed seed
         \end{itemize}
       \end{keypoints}
     \end{column}
-    \begin{column}{0.41\textwidth}
-      \begin{important}{Correct first}
-        53 tests against NumPy and naive.\\
-        Max error $\le 1.7\times10^{-7}$, up to $N = 131{,}072$.
+  \end{columns}
+  \begin{notebox}{One run: variant, $N$, $d$, $B_r$, $B_c$, seconds per call, max error vs naive}
+    \footnotesize\texttt{\$ ./attn\_fast flash 8192 256 64 --check}\quad$\to$\quad\texttt{flash,8192,64,256,64,0.0756,1.7e-07}
+  \end{notebox}
+\end{frame}
+
+\begin{frame}[fragile]{Naive Attention in C}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+\begin{lstlisting}[language=C]
+float *S = alloc_floats(N * N);   // 4N^2 bytes
+
+PARALLEL_FOR                      // 1. scores
+for (i = 0; i < N; i++)
+  for (j = 0; j < N; j++)         // all of K
+    S[i][j] = dot(Q[i], K[j]) * scale;
+
+PARALLEL_FOR                      // 2. softmax
+for (i = 0; i < N; i++) {         //    in place
+  m = max(S[i]);  sum = 0;
+  for (j...) { S[i][j] = expf(S[i][j] - m);
+               sum += S[i][j]; }
+  for (j...)   S[i][j] /= sum;
+}
+
+PARALLEL_FOR                      // 3. O = P V
+for (i = 0; i < N; i++)
+  for (j = 0; j < N; j++)         // all of V
+    O[i] += S[i][j] * V[j];       // d floats
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \begin{important}{Two kinds of waste}
+        \begin{itemize}
+          \item $\mathbf{S}$ ($4N^2$ bytes) goes to DRAM and back: written in 1, read and rewritten in 2, read in 3
+          \item Every query row rescans all of $\mathbf{K}$ (step 1) and $\mathbf{V}$ (step 3)
+        \end{itemize}
       \end{important}
-      \begin{notebox}{Simulator (Python)}
-        A fast memory of $M$ floats; counts every load and store; fails if over $M$.
+      \begin{notebox}{Notes}
+        \begin{itemize}
+          \item Subtracting the row max $m$ keeps \texttt{expf} from overflowing
+          \item Threads split the rows: each writes its own rows only
+        \end{itemize}
       \end{notebox}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{The Flash Loop}
-  \begin{columns}[c]
-    \begin{column}{0.55\textwidth}
-      \scriptsize
-      \begin{algorithmic}[1]
-        \For{each block $\mathbf{Q}_i$ of $B_r$ rows}
-          \State $m\gets-\infty$, $\ell\gets0$, $\mathbf{O}_i\gets0$
-          \For{each block $\mathbf{K}_j,\mathbf{V}_j$ of $B_c$ rows}
-            \State $\mathbf{S}\gets\mathbf{Q}_i\mathbf{K}_j^\top/\sqrt{d}$ \Comment{tile stays in cache}
-            \State update $m$, $\ell$, $\mathbf{O}_i$ (online softmax)
-          \EndFor
-          \State $\mathbf{O}_i\gets\mathbf{O}_i/\ell$
-        \EndFor
-      \end{algorithmic}
+\begin{frame}{Flash in C: What Stays in Cache}
+  \begin{columns}[T]
+    \begin{column}{0.6\textwidth}
+      \begin{notebox}{One Q block ($B_r = 256$, $B_c = 64$, $d = 64$)}
+        \centering\scriptsize
+        \begin{tabular}{@{}llr@{}}
+          \toprule Buffer & Floats & Size \\ \midrule
+          $\mathbf{Q}_i$ (stays) & $B_r d$ & 64 KiB \\
+          $\mathbf{O}_i$ running output (stays) & $B_r d$ & 64 KiB \\
+          tile $\mathbf{S}_{ij}$ (reused) & $B_r B_c$ & 64 KiB \\
+          $m$, $\ell$ & $2B_r$ & 2 KiB \\
+          $\mathbf{K}_j$, $\mathbf{V}_j$ (streamed) & $2B_c d$ & \hl{32 KiB = L1} \\ \midrule
+          Total & & \hl{226 KiB $<$ 256 KiB L2} \\ \bottomrule
+        \end{tabular}
+      \end{notebox}
     \end{column}
-    \begin{column}{0.42\textwidth}
-      \begin{keypoints}{Choosing the tiles}
+    \begin{column}{0.37\textwidth}
+      \begin{keypoints}{Traffic}
         \begin{itemize}
-          \item $B_c = 64$: a $\mathbf{K}$ plus $\mathbf{V}$ block is 32 KiB $=$ L1
-          \item $B_r$ as large as L2 allows: fewer passes over $\mathbf{K},\mathbf{V}$
-          \item Picked by a quick sweep per machine: $256\times64$ (i7), $64\times64$ (i9)
+          \item $\mathbf{Q}$ read once, $\mathbf{O}$ written once
+          \item $\mathbf{K},\mathbf{V}$ read once per Q block: $N/B_r$ times
+          \item $N = 8$K: \hl{32 passes} over $\mathbf{K},\mathbf{V}$; naive makes 8192 (one per row)
         \end{itemize}
       \end{keypoints}
+    \end{column}
+  \end{columns}
+  \begin{important}{No $N\times N$ anywhere}
+    Each thread allocates one score tile and $m,\ell$ for its Q block. $\mathbf{O}_i$ is built directly in the output array.
+  \end{important}
+\end{frame}
+
+\begin{frame}[fragile]{Flash in C: The Loop}
+  \begin{columns}[T]
+    \begin{column}{0.6\textwidth}
+\begin{lstlisting}[language=C]
+PARALLEL_FOR                        // split Q blocks
+for (i0 = 0; i0 < N; i0 += Br) {
+  m[r] = -INFINITY; l[r] = 0; O rows = 0;
+  for (j0 = 0; j0 < N; j0 += Bc) {
+    S[r][t] = dot(Q[i0+r], K[j0+t]) * scale;   // (a)
+    for (r = 0; r < br; r++) {
+      m_new = max(m[r], max_t S[r][t]);        // (b)
+      alpha = expf(m[r] - m_new);              // (c)
+      o[r] *= alpha;  sum = 0;
+      for (t...) { S[r][t] = expf(S[r][t] - m_new);
+                   sum += S[r][t]; }           // (d)
+      for (t...) o[r] += S[r][t] * V[j0+t];    // (e)
+      l[r] = alpha * l[r] + sum;
+      m[r] = m_new;
+    }
+  }
+  o[r] /= l[r];                                // (f)
+}
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \begin{keypoints}{Step by step}
+        \footnotesize
+        \begin{enumerate}[(a)]
+          \item score tile, $B_r\times B_c$, in cache
+          \item new running max
+          \item rescale old totals; first block: $e^{-\infty}=0$
+          \item $p = e^{s-m}$ and its sum
+          \item add this block's $p\,\mathbf{v}$
+          \item divide once, at the end
+        \end{enumerate}
+      \end{keypoints}
+      \begin{notebox}{Details}
+        \footnotesize
+        Edge blocks: $br = \min(B_r, N-i_0)$.
+        (d) is its own loop so the compiler computes 8 \texttt{expf} at once.
+      \end{notebox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Choosing the Tiles}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{notebox}{Flash time at $N = 8$K, all cores (ms, median of 7)}
+        \centering\small
+        \begin{tabular}{lcc}
+          \toprule $B_r\times B_c$ & i7 & i9 \\ \midrule
+          $32\times32$ & 80.2 & 84.8 \\
+          $64\times64$ & 75.4 & \hl{82.3} \\
+          $128\times64$ & 75.5 & 103.6 \\
+          $128\times128$ & 76.7 & 87.6 \\
+          $256\times64$ & \hl{75.2} & 95.5 \\ \bottomrule
+        \end{tabular}
+      \end{notebox}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{keypoints}{Rules of thumb}
+        \begin{itemize}
+          \item $B_c = 64$: $\mathbf{K}_j+\mathbf{V}_j$ = 32 KiB = L1
+          \item Larger $B_r$: fewer passes over $\mathbf{K},\mathbf{V}$, as long as it fits in L2
+          \item We take the fastest per machine
+        \end{itemize}
+      \end{keypoints}
+      \begin{important}{Small $N$ caveat}
+        $N = 1$K with $B_r = 256$ gives only 4 Q blocks for 8 threads: half the cores idle.
+      \end{important}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Making It Fast: Vectors and Threads}
+  \begin{notebox}{Two builds, both gcc 9.4, same flags for naive and Flash}
+    \centering\footnotesize
+    \begin{tabular}{@{}lll@{}}
+      \toprule & \texttt{attn} (scalar) & \texttt{attn\_fast} \\ \midrule
+      Flags & \texttt{-O2} & \texttt{-O3 -march=native -ffast-math -fopenmp} \\
+      Arithmetic & one float at a time & AVX2 + FMA: 8 floats per instruction \\
+      Cores & 1, pinned & all (one thread per core) \\
+      Used for & hardware counters & \hl{all speedup numbers} \\ \bottomrule
+    \end{tabular}
+  \end{notebox}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+\begin{lstlisting}[language=C]
+#ifdef _OPENMP
+#define PARALLEL_FOR \
+  _Pragma("omp parallel for")
+#else
+#define PARALLEL_FOR   /* scalar */
+#endif
+\end{lstlisting}
+      \vspace{1mm}
+      {\footnotesize Naive: threads split rows. Flash: threads split Q blocks.
+      Each writes its own rows of $\mathbf{O}$: no locks.\par}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{important}{A pitfall we hit}
+        \footnotesize
+        On this CPU (JCC erratum) a jump crossing a 32-byte boundary runs from a slow decoder: Flash was 20\% slower purely from code placement.
+        Fix, for all variants:\\ {\scriptsize\texttt{-Wa,-mbranches-within-32B-boundaries}}
+      \end{important}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Testing}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{keypoints}{53 tests (pytest), tolerance $10^{-5}$}
+        \begin{itemize}
+          \item Naive vs float64 NumPy; $N=1$: $\mathbf{O}$ must equal $\mathbf{V}$ exactly
+          \item Flash vs naive (\texttt{--check}), 20 cases:
+            \begin{itemize}
+              \item tiles from $8\times8$ to $256\times256$, non-square
+              \item $N$ not a multiple of the tile ($N=100$, $7\times13$)
+              \item tile larger than $N$; $N=1$; $d = 32, 128$
+            \end{itemize}
+          \item Fast build checked the same way
+        \end{itemize}
+      \end{keypoints}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{notebox}{Simulator tests}
+        \begin{itemize}
+          \item Same output as NumPy and the C code
+          \item Never holds more than $M$ floats
+          \item Traffic equals hand counts
+        \end{itemize}
+      \end{notebox}
+      \begin{important}{Before every benchmark}
+        Nothing is timed until \texttt{--check} passes. Largest error: $1.7\times10^{-7}$ (up to $N = 128$K).
+      \end{important}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{The Memory Simulator}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+\begin{lstlisting}[language=Python]
+mem = Memory(M, Q=Q, K=K, V=V)  # slow memory
+q = mem.load("Q", rows)       # counts reads
+o = mem.alloc(br, d)          # fast scratch
+...
+mem.store("O", rows, cols, o) # counts writes
+mem.free(q, o)
+# over M floats held: FastMemoryFull
+\end{lstlisting}
+      \vspace{1mm}
+      {\footnotesize Naive and Flash are the C loops rewritten with explicit loads and stores. Nothing can be used without being loaded, so every float moved is counted.\par}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \begin{keypoints}{Why a simulator}
+        \begin{itemize}
+          \item A real cache is managed by hardware: we cannot set $M$
+          \item Here $M$ is exact, so the theory can be tested
+        \end{itemize}
+      \end{keypoints}
+      \begin{notebox}{Flash tiles from $M$}
+        \footnotesize\raggedright
+        $B_c=\min(d,\, M/4d)$\\
+        $B_r$: largest with $2B_rd+2B_cd+B_rB_c+3B_r\le M$\\[2pt]
+        Traffic $=2Nd+2Nd\,\lceil N/B_r\rceil\approx 4N^2d^2/M$
+      \end{notebox}
     \end{column}
   \end{columns}
 \end{frame}
 
 \begin{frame}{Setup}
   \begin{notebox}{Two machines}
-    \centering\small
+    \centering\footnotesize
     \begin{tabular}{lll}
       \toprule & Main: i7-9700K & Second: i9-10900X \\ \midrule
       Cores & 8 & 10 \\
-      L2 per core / L3 & 256 KiB / 12 MiB & 1 MiB / 19.25 MiB \\
+      L1 / L2 per core, L3 shared & 32 KiB / 256 KiB, 12 MiB & 32 KiB / 1 MiB, 19.25 MiB \\
       RAM & 46 GiB & 125 GiB \\ \bottomrule
     \end{tabular}
   \end{notebox}
-  \begin{keypoints}{Method}
+  \begin{keypoints}{How we measured}
     \begin{itemize}
-      \item All cores, one thread per core, $d = 64$, float32
-      \item Each round runs naive and Flash back to back; median of 7 rounds
+      \item Fast build, one thread per physical core, $d = 64$, float32
+      \item Naive and Flash back to back in each round; median of 7 rounds (3 for $N\ge 64$K)
+      \item Each round waits until the machine is quiet (under 0.5 busy cores)
+      \item Naive is skipped if its $N\times N$ matrix needs over 80\% of free RAM
+      \item Traffic: \texttt{perf} counters, scalar build on one core (lines from DRAM, L1 misses)
     \end{itemize}
   \end{keypoints}
 \end{frame}

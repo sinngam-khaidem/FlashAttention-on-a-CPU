@@ -56,7 +56,7 @@ A phase is done only when its check passes.
 | 2 | Blocked + flash | blocked.c, flash.c | E1: every variant matches naive within 1e-5 for N = 128, 512, 2048 and for N not divisible by the tile size |
 | 3 | Simulator (E5) | memsim.py, simulator tests | Fast memory never exceeds M; outputs match NumPy; traffic slopes match the paper |
 | 4 | Benchmarks | run.py, plot.py, results/ | `make bench` reruns E2 to E6 and regenerates all plots |
-| 5 | Report + talk | report/, slides | Each hypothesis marked confirmed or refuted |
+| 5 | Video presentation (slides) | report/slides.tex | Each hypothesis marked confirmed or refuted |
 
 ### Phase details (only what is not obvious)
 

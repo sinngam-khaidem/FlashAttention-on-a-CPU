@@ -1,9 +1,9 @@
 # Status
 
-Last updated: 2026-11-22
+Last updated: 2026-11-23
 
 ## Current phase
-Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/report.pdf`, 11 pages each). Slides not made (user asked for the report only).
+Phase 5: the deliverable is now a video presentation only (user, 2026-11-23: no report will be submitted). The slides (`report/slides.tex`, 26 slides) must stand alone, including implementation details. The Word report stays in the repo but is not submitted.
 
 ## Progress
 
@@ -180,3 +180,4 @@ Phase 5 report done (`report/report.docx` for Word, plus the LaTeX `report/repor
 1. User reads the Word report and sends corrections.
 2. Decide what to do with the out of date LaTeX version (`report/report.tex`, `report.pdf`): update or delete.
 3. Optional: rerun the second machine when it is idle (its small N points are noisy).
+- 2026-11-23: User: only a video presentation, no report. Added implementation slides (deck now 26): What We Built (code map, data layout, a real `./attn_fast flash 8192 256 64 --check` output line), Naive Attention in C (condensed code, the two kinds of waste), Flash in C: What Stays in Cache (working set for 256x64, d = 64: 226 KiB < 256 KiB L2; K, V read N/Br = 32 times at 8K vs 8192 in naive), Flash in C: The Loop (condensed code, steps a to f), Choosing the Tiles (sweep table, both machines; small N caveat), Making It Fast: Vectors and Threads (two builds, PARALLEL_FOR macro, the JCC erratum pitfall), Testing, The Memory Simulator, Setup with the measurement method. Outline item updated.
