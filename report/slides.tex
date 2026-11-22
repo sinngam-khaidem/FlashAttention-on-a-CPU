@@ -55,7 +55,7 @@
   \begin{enumerate}\setlength{\itemsep}{5pt}
     \item Problem: attention moves an $N\times N$ matrix through memory
     \item Idea: Flash Attention (tiling + online softmax)
-    \item What we built: naive, blocked and Flash attention in C, plus a memory simulator
+    \item What we built: naive and Flash attention in C, plus a memory simulator
     \item Main result: speedup over naive attention on two CPUs
     \item Why: cache sizes, memory traffic, arithmetic speed, theory
     \item Summary and limitations
@@ -147,12 +147,11 @@
 \begin{frame}{What We Built}
   \begin{columns}[T]
     \begin{column}{0.55\textwidth}
-      \begin{notebox}{Three variants, plain C11}
+      \begin{notebox}{Two implementations, plain C11}
         \centering\footnotesize
         \begin{tabular}{lll}
-          \toprule Variant & How & Stores $N\times N$ \\ \midrule
+          \toprule & How & Stores $N\times N$ \\ \midrule
           naive & row by row & yes \\
-          blocked & $32\times32$ tiles & yes \\
           Flash & tiles + online softmax & \hl{no} \\ \bottomrule
         \end{tabular}
       \end{notebox}
@@ -215,7 +214,7 @@
   \begin{keypoints}{Method}
     \begin{itemize}
       \item All cores, one thread per core, $d = 64$, float32
-      \item Each round runs naive, blocked and Flash back to back; median of 7 rounds
+      \item Each round runs naive and Flash back to back; median of 7 rounds
     \end{itemize}
   \end{keypoints}
 \end{frame}
@@ -270,7 +269,7 @@
       \begin{keypoints}{Counters at $N = 8$K}
         \begin{itemize}
           \item Flash: \hl{40$\times$ fewer} lines from DRAM
-          \item Naive: 15$\times$ more L1 misses (blocking fixes this)
+          \item Naive: 15$\times$ more L1 misses
         \end{itemize}
       \end{keypoints}
       \begin{important}{But on one scalar core: no speedup}
@@ -294,7 +293,7 @@
   \begin{keypoints}{The faster the arithmetic, the more data movement matters}
     \begin{itemize}
       \item More cores: 1.6$\times$ (1 thread) $\to$ 2.0$\times$ (8 threads)
-      \item Smaller $d$: gain over blocked 1.14$\times$ ($d=128$) $\to$ 1.78$\times$ ($d=16$)
+      \item On a GPU the arithmetic is fast enough that moving data dominates
     \end{itemize}
   \end{keypoints}
 \end{frame}
@@ -315,11 +314,11 @@
           $d$ & 2.1 & 2 \\
           $M$ & $-1.1$ & $-1$ \\ \bottomrule
         \end{tabular}\\[2pt]
-        \footnotesize Standard attention: $\approx2$ in $N$, flat in $M$
+        \footnotesize Naive: 2.0 in $N$, flat in $M$
       \end{notebox}
       \begin{keypoints}{More fast memory}
         \begin{itemize}
-          \item helps Flash ($\propto 1/M$), not standard attention
+          \item helps Flash ($\propto 1/M$), not naive attention
         \end{itemize}
       \end{keypoints}
     \end{column}

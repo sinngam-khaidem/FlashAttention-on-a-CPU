@@ -445,12 +445,12 @@ def slides():
         # memory traffic: lines from DRAM vs N (scalar build, one core)
         rows = read("e2")
         fig, ax = plt.subplots(figsize=(2.75, 2.2))
-        for v, (color, marker) in VARIANT.items():
+        for v in ("naive", "flash"):              # slides compare naive and flash only
+            color, marker = VARIANT[v]
             sel = [r for r in rows if r["variant"] == v]
             xs, ys = [int(r["N"]) for r in sel], [float(r["l3_misses"]) for r in sel]
             ax.plot(xs, ys, color=color, lw=2, marker=marker, ms=5, mec="white", zorder=3)
-            ax.annotate(v, (xs[-1], ys[-1]), xytext=(5, -5 if v == "blocked" else 4 if v == "naive" else 0),
-                        textcoords="offset points", va="center")
+            ax.annotate(v, (xs[-1], ys[-1]), xytext=(5, 0), textcoords="offset points", va="center")
         log2_xticks(ax, xs)
         ax.set_xticklabels([f"{n // 1024}K" if n >= 1024 else str(n) for n in xs])
         ax.set_xlim(xs[0] / 1.3, xs[-1] * 2.6)
@@ -461,7 +461,7 @@ def slides():
         # theory: simulated traffic vs fast memory size M
         rows = [r for r in read("e5") if r["sweep"] == "M"]
         fig, ax = plt.subplots(figsize=(2.75, 2.2))
-        for v in ("naive", "blocked", "flash"):
+        for v in ("naive", "flash"):
             color, marker = VARIANT[v]
             sel = [r for r in rows if r["variant"] == v]
             xs, ys = [int(r["M"]) for r in sel], [int(r["traffic"]) for r in sel]
