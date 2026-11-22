@@ -116,30 +116,49 @@
 \end{frame}
 
 \begin{frame}{Standard Attention Is Memory-Bound}
-  \centering
-  \begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
-      mat/.style={draw=notehead, fill=notebody, minimum width=11mm, minimum height=7mm},
-      big/.style={draw=imphead, fill=impbody, minimum width=15mm, minimum height=12mm},
-      op/.style={font=\scriptsize\itshape, text=gray}]
-    \node[mat] (qk) {$\mathbf{Q},\mathbf{K}$};
-    \node[big, right=19mm of qk] (s) {$\mathbf{S}$};
-    \node[big, right=19mm of s] (p) {$\mathbf{P}$};
-    \node[mat, right=19mm of p] (o) {$\mathbf{O}$};
-    \draw[->] (qk) -- node[op, above] {1. $\mathbf{QK}^\top$} (s);
-    \draw[->] (s) -- node[op, above] {2. softmax} (p);
-    \draw[->] (p) -- node[op, above] {3. $\times\,\mathbf{V}$} (o);
-    \node[below=1mm of s, font=\scriptsize, text=imphead] {$N\times N$, in DRAM};
-    \node[below=1mm of p, font=\scriptsize, text=imphead] {$N\times N$, in DRAM};
-    \node[below=1mm of qk, font=\scriptsize, text=notehead] {$N\times d$};
-    \node[below=1mm of o, font=\scriptsize, text=notehead] {$N\times d$};
-  \end{tikzpicture}
-  \begin{important}{Every step goes through slow memory}
-    Step 1 writes $\mathbf{S}$, step 2 reads it and writes $\mathbf{P}$, step 3 reads $\mathbf{P}$:
-    $\Theta(Nd + N^2)$ memory traffic and $\Theta(N^2)$ extra memory.
-  \end{important}
-  \begin{notebox}{On our CPU}
-    At $N = 8$K, $\mathbf{S}$ is 256 MiB, 20$\times$ the L3, so each pass streams it from DRAM.
-    Our naive C code does exactly these three steps.
+  \centering\vspace*{1.5mm}
+  \begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.6mm]},
+      arr/.style={draw=notehead, fill=white, minimum height=5.5mm, minimum width=7mm, inner sep=1.5pt},
+      big/.style={draw=imphead, fill=white, minimum height=5.5mm, minimum width=11mm, inner sep=1.5pt},
+      cmp/.style={draw=gray, fill=white, rounded corners=1pt, minimum height=5.5mm, inner sep=2pt},
+      rd/.style={->, notehead, thick}, wr/.style={->, imphead, thick},
+      lab/.style={font=\tiny, fill=white, inner sep=0.5pt}]
+    % the two memories
+    \fill[notebody] (0,1.9) rectangle (13.6,3.25);
+    \fill[keybody] (0,0) rectangle (13.6,1.0);
+    \node[anchor=north west, font=\tiny\bfseries, text=notehead] at (0,3.25) {Slow memory (DRAM)};
+    \node[anchor=south west, font=\tiny\bfseries, text=keyhead] at (0,0) {Fast memory (cache)};
+    % arrays in slow memory
+    \node[arr] (qk) at (1.3,2.35) {$\mathbf{Q},\mathbf{K}$};
+    \node[big] (s)  at (5.0,2.35) {$\mathbf{S}$ \tiny$N{\times}N$};
+    \node[big] (p)  at (8.4,2.35) {$\mathbf{P}$ \tiny$N{\times}N$};
+    \node[arr] (v)  at (10.3,2.35) {$\mathbf{V}$};
+    \node[arr] (o)  at (12.8,2.35) {$\mathbf{O}$};
+    % compute steps in fast memory
+    \node[cmp] (c1) at (3.15,0.5) {1. $\mathbf{S}=\mathbf{QK}^\top$};
+    \node[cmp] (c2) at (6.7,0.5) {2. $\mathbf{P}=\mathrm{softmax}(\mathbf{S})$};
+    \node[cmp] (c3) at (11.2,0.5) {3. $\mathbf{O}=\mathbf{PV}$};
+    % reads (blue, down) and writes (red, up)
+    \draw[rd] (qk.south) -- node[lab] {$2Nd$} (c1.north west);
+    \draw[wr] (c1.north east) -- node[lab] {$N^2$} (s.south west);
+    \draw[rd] (s.south east) -- node[lab] {$N^2$} (c2.north west);
+    \draw[wr] (c2.north east) -- node[lab] {$N^2$} (p.south west);
+    \draw[rd] (p.south east) -- node[lab] {$N^2$} (c3.north west);
+    \draw[rd] (v.south) -- node[lab] {$Nd$} (c3.north);
+    \draw[wr] (c3.north east) -- node[lab] {$Nd$} (o.south);
+  \end{tikzpicture}\\[1mm]
+  {\scriptsize\color{notehead}$\boldsymbol{\downarrow}$ read: slow $\to$ fast}\qquad
+  {\scriptsize\color{imphead}$\boldsymbol{\uparrow}$ write: fast $\to$ slow}\qquad
+  {\scriptsize\color{gray} labels: floats moved}
+  \begin{notebox}{Example: $N = 1024$, $d = 64$}
+    \centering\footnotesize
+    In float32 an $N{\times}d$ matrix is 256 KiB and an $N{\times}N$ matrix 4 MiB.\\[2pt]
+    \begin{tabular}{lcccc}
+      \toprule & 1. $\mathbf{S}=\mathbf{QK}^\top$ & 2. softmax & 3. $\mathbf{O}=\mathbf{PV}$ & total \\ \midrule
+      read  & 0.5 MiB & 4 MiB & 4.25 MiB & \\
+      write & 4 MiB & 4 MiB & 0.25 MiB & \hl{17 MiB} \\ \bottomrule
+    \end{tabular}\\[2pt]
+    In general $4Nd + 4N^2$ floats: here 16 of the 17 MiB (94\%) is $\mathbf{S}$ and $\mathbf{P}$ going back and forth.
   \end{notebox}
 \end{frame}
 
