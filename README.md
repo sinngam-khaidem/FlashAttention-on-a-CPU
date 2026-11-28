@@ -8,6 +8,14 @@ We rebuilt the forward pass of [Flash Attention](https://arxiv.org/abs/2205.1413
 
 Standard attention builds an N x N score matrix, writes it to slow memory (RAM), and reads it back several times. Flash Attention never stores that matrix. It works on small tiles that fit in the CPU cache and uses an "online softmax" (a running max and running sum per row) so each tile can be used once and thrown away. Same answer, much less data moved.
 
+## Why a CPU?
+
+A CPU has the same kind of memory hierarchy as a GPU: a little fast memory close to the cores (L1 and L2 caches, like GPU SRAM) and a lot of slow memory far away (DRAM, like GPU HBM). So the problem Flash Attention solves shows up on a CPU too.
+
+![Memory hierarchy of the main machine (i7-9700K)](report/figures/fig_cache_hierarchy.png)
+
+*Memory hierarchy of our main machine, the i7-9700K: per-core L1 (32 KiB) and L2 (256 KiB), a shared 12 MiB L3, and 46 GiB of DRAM.*
+
 ## What we did
 
 1. **Wrote naive and Flash attention in C** (`src/naive.c`, `src/flash.c`), and checked that they give the same output (largest difference about 1e-7).
