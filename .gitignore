@@ -7,3 +7,7 @@ __pycache__/
 attn
 attn_fast
 tests/stream
+
+# local notes, not published
+environment.md
+instructions.md

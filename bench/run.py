@@ -40,7 +40,7 @@ RESULTS = ROOT / "results"
 ATTN = ROOT / "attn"
 ATTN_FAST = ROOT / "attn_fast"
 CORE = "2"                     # pin every E2 to E6 run to this core (taskset)
-# perf events (tested, see environment.md 2.2): 7 counters, no multiplexing. :u = only
+# perf events (all tested on this machine): 7 counters, no multiplexing. :u = only
 # count user code, not the kernel.
 EVENTS = {
     "cycles": "cycles:u",

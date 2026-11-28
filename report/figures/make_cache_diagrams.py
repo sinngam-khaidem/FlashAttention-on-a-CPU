@@ -4,7 +4,7 @@ Produces (in the same folder as this script):
   fig_cache_hierarchy.{pdf,png,svg}   L1 / L2 / L3 / DRAM layout of the i7-9700K
   fig_set_associative.{pdf,png,svg}   how an 8-way set associative L1d works
 
-All numbers come from environment.md (read from /sys/devices/system/cpu on the machine).
+All numbers were read from /sys/devices/system/cpu on the machine.
 Run:  .venv/bin/python report/figures/make_cache_diagrams.py
 """
 from pathlib import Path

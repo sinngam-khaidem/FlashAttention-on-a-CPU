@@ -50,8 +50,6 @@ export OMP_NUM_THREADS=8 OMP_PROC_BIND=spread OMP_PLACES=cores
 
 Each run prints one line: `variant,N,d,Br,Bc,seconds,max_error`. Add `--check` to compare Flash with naive.
 
-See [instructions.md](instructions.md) for every command, with expected results.
-
 ## Files
 
 ```
