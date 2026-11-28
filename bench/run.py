@@ -1,6 +1,6 @@
 """Benchmark runner. One file for all experiments.
 
-  .venv/bin/python bench/run.py all      E2, E3, E4, E6 (what `make bench` runs)
+  .venv/bin/python bench/run.py all      E2, E3, E4, E6
   .venv/bin/python bench/run.py e2 | e3 | e4 | e6 [--reps 5] [--force]
   .venv/bin/python bench/run.py speedup [--busy-limit 0.5] [--rounds 7]   (main result)
   .venv/bin/python bench/run.py e7 [--n 8192] [--threads 1,2,4,8] [--ds 16,32,64,128]
@@ -244,6 +244,11 @@ def e6(a):
                          "repeat": repeat, "reps": a.reps, "busy_cores": f"{busy:.2f}"})
             print(f"E6 N={n:4d} {v:8s} {m['seconds'] * 1e6:9.2f} us per call")
     write_csv("e6.csv", rows)
+
+
+SPEEDUP_TILES = [(32, 32), (64, 64), (128, 64), (128, 128), (256, 64)]
+SPEEDUP_NS = [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]
+SPEEDUP_THREADS_N = 16384
 
 
 def mem_available_bytes():
