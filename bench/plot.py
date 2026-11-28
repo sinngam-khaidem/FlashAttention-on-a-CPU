@@ -306,7 +306,7 @@ def e7():
 
 
 def slides():
-    """Three simple figures for the slides (report/slides.tex), drawn at slide size with
+    """Simple figures for the slides, drawn at slide size with
     large text in Latin Modern Sans (Beamer's font, taken from tectonic's cache if present):
     slide_speedup (full width) and slide_traffic (half width)."""
     import statistics

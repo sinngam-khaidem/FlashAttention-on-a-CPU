@@ -2,6 +2,9 @@
 
 We rebuilt the forward pass of [Flash Attention](https://arxiv.org/abs/2205.14135) (Dao et al., 2022) in plain C and ran it on a CPU, to see how much faster it is than standard attention.
 
+**Video presentation:** [watch on YouTube](https://www.youtube.com/watch?v=CqRKLG9Zl1w)  
+**Slides for the video:** [report/slides.pdf](report/slides.pdf)
+
 **Result:** Flash is about **2x faster** from N = 4K tokens, and up to **3.8x faster** at large N. At N = 128K, standard attention needs 64 GiB and cannot run on our main machine at all; Flash runs in 22 s using 134 MiB.
 
 ## The idea in one paragraph
@@ -12,7 +15,7 @@ Standard attention builds an N x N score matrix, writes it to slow memory (RAM),
 
 A CPU has the same kind of memory hierarchy as a GPU: a little fast memory close to the cores (L1 and L2 caches, like GPU SRAM) and a lot of slow memory far away (DRAM, like GPU HBM). So the problem Flash Attention solves shows up on a CPU too.
 
-![Memory hierarchy of the main machine (i7-9700K)](report/figures/fig_cache_hierarchy.png)
+![Memory hierarchy of the main machine (i7-9700K)](results/fig_cache_hierarchy.png)
 
 *Memory hierarchy of our main machine, the i7-9700K: per-core L1 (32 KiB) and L2 (256 KiB), a shared 12 MiB L3, and 46 GiB of DRAM.*
 
@@ -61,9 +64,9 @@ tests/            correctness tests (pytest)
 bench/run.py      experiments, writes results/*.csv
 bench/plot.py     figures from results/
 results/          measured data and figures
-report/           slides (slides.tex, slides.pdf, slides.pptx)
+report/           slides.pdf, the slides for the video
 ```
 
 ## Requirements
 
-gcc, Python 3 with numpy, pytest and matplotlib (in `.venv`), and `perf` for the cache miss counts. `tectonic` only to rebuild the slides.
+gcc, Python 3 with numpy, pytest and matplotlib (in `.venv`), and `perf` for the cache miss counts.

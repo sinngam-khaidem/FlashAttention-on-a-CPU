@@ -17,10 +17,7 @@ attn_fast: src/*.c src/common.h
 test: all
 	.venv/bin/python -m pytest -q tests
 
-slides:
-	cd report && tectonic -X compile slides.tex
-
 clean:
 	rm -f attn attn_fast
 
-.PHONY: all test slides clean
+.PHONY: all test clean
