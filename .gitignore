@@ -6,7 +6,6 @@ __pycache__/
 # build outputs (make rebuilds them)
 attn
 attn_fast
-tests/stream
 
 # local notes, not published
 environment.md

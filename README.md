@@ -15,7 +15,7 @@ Standard attention builds an N x N score matrix, writes it to slow memory (RAM),
 
 A CPU has the same kind of memory hierarchy as a GPU: a little fast memory close to the cores (L1 and L2 caches, like GPU SRAM) and a lot of slow memory far away (DRAM, like GPU HBM). So the problem Flash Attention solves shows up on a CPU too.
 
-![Memory hierarchy of the main machine (i7-9700K)](results/fig_cache_hierarchy.png)
+![Memory hierarchy of the main machine (i7-9700K)](images/memory_hierarchy.png)
 
 *Memory hierarchy of our main machine, the i7-9700K: per-core L1 (32 KiB) and L2 (256 KiB), a shared 12 MiB L3, and 46 GiB of DRAM.*
 
@@ -61,12 +61,10 @@ src/flash.c       Flash attention: tiles + online softmax
 src/common.h      shared helpers, PARALLEL_FOR (threads)
 src/main.c        command line, timing, --check
 tests/            correctness tests (pytest)
-bench/run.py      experiments, writes results/*.csv
-bench/plot.py     figures from results/
-results/          measured data and figures
 report/           slides.pdf, the slides for the video
+images/           the memory hierarchy diagram above
 ```
 
 ## Requirements
 
-gcc, Python 3 with numpy, pytest and matplotlib (in `.venv`), and `perf` for the cache miss counts.
+gcc, and Python 3 with numpy and pytest (in `.venv`) for the tests. `perf` for counting cache misses.
